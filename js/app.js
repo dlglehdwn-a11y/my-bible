@@ -1,0 +1,216 @@
+/* 나의성경 — 앱 껍데기 (v1)
+ * 성경·원어 화면(js/bible.js · js/bible-tools.js)을 감싸는 최소 껍데기.
+ *  - 로그인 만료 안내(다시 로그인하기) — 1시간 토큰이 풀리면 그 자리에서 다시 연다
+ *  - 폰·브라우저 뒤로가기(히스토리)로 겹쳐 열린 시트를 한 겹씩 닫기
+ *  - 밝기(테마) · 오른쪽 아래 최상단 이동(↑) · 설정 · 새 판 확인 · 시작
+ * 디지털 서재(책 목록·리더·PDF) 코드는 넣지 않는다.
+ */
+(function(){
+  'use strict';
+  var $ = function(s){ return document.querySelector(s); };
+  var $$ = function(s){ return Array.prototype.slice.call(document.querySelectorAll(s)); };
+  var LS = {
+    get: function(k, d){ try{ var v = localStorage.getItem('seojae.'+k); return v===null? d : JSON.parse(v); }catch(e){ return d; } },
+    set: function(k, v){ try{ localStorage.setItem('seojae.'+k, JSON.stringify(v)); }catch(e){} }
+  };
+  function esc(s){ return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+  var toastT;
+  function toast(msg){ var t=$('#toast'); if(!t) return; t.textContent=msg; t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(function(){t.classList.remove('on');},1800); }
+
+  // ══════════ 로그인 만료 안내 ══════════
+  // 1시간 토큰이 만료되면 data.js 가 먼저 무음 갱신(requestAccessToken({prompt:''}))을 시도한다.
+  // 그것도 막히면 code:'AUTH' 오류가 올라오고, 화면의 그 자리에
+  //   "구글 로그인이 만료됐어요" + [다시 로그인하기] 버튼을 띄워 뒤로 나갔다 오지 않아도 되게 한다.
+  function isAuthErr(e){ return !!(e && (e.code === 'AUTH' || e.code === 'ACCOUNT')); }
+  function authExpiredHtml(msg){
+    var sub = (msg && msg !== '구글 로그인이 만료됐어요')
+      ? esc(msg)
+      : '1시간이 지나 구글 로그인이 풀렸어요.<br>아래 버튼을 누르면 이어서 바로 열어 드립니다.';
+    return '<div class="auth-exp">'+
+      '<div class="auth-ic">🔒</div>'+
+      '<b>구글 로그인이 만료됐어요</b>'+
+      '<p>'+sub+'</p>'+
+      '<button type="button" class="auth-btn">다시 로그인하기</button>'+
+      '<p class="auth-sub" hidden></p>'+
+    '</div>';
+  }
+  function showAuthExpired(el, retry, msg){
+    if(!el) return;
+    if(el.hidden) el.hidden = false;
+    el.innerHTML = authExpiredHtml(msg);
+    var btn = el.querySelector('.auth-btn');
+    var sub = el.querySelector('.auth-sub');
+    if(!btn) return;
+    btn.onclick = function(){
+      btn.disabled = true; btn.textContent = '구글 로그인 확인 중…';
+      if(sub){ sub.hidden = true; sub.textContent = ''; }
+      var p = (window.SEOJAE && SEOJAE.Auth && SEOJAE.Auth.reauth)
+        ? SEOJAE.Auth.reauth()
+        : Promise.reject(new Error('로그인 모듈이 없습니다'));
+      Promise.resolve(p).then(function(){
+        btn.textContent = '여는 중…';
+        try { retry(); } catch(e){}
+      }).catch(function(err){
+        btn.disabled = false; btn.textContent = '다시 로그인하기';
+        var m = (err && (err.type || err.message || err.error)) || '로그인하지 못했습니다';
+        if(/popup|blocked/i.test(String(m))) m = '로그인 창이 막혔어요. 팝업을 허용한 뒤 다시 눌러 주세요.';
+        if(sub){ sub.hidden = false; sub.textContent = '다시 로그인하지 못했어요 — ' + m; }
+      });
+    };
+  }
+
+  // ══════════ 폰 뒤로가기(히스토리) ══════════
+  // 겹쳐 열린 화면(절 메뉴·원어 시트·역본비교·목차 검색·기능 모음·사전 상세)을 뒤로가기로 한 겹씩 닫는다.
+  // URL 인자 없이(state만) 넘기고, 그것도 막히는 환경에서는 해시(#svN)로 대신한다.
+  var NAV = { mode: 'none', stack: [] };
+  (function(){
+    try {
+      window.history.replaceState({ sv: 0 }, '');
+      NAV.mode = 'state';
+    } catch(e){
+      try {
+        if(window.location.hash) window.location.replace(String(window.location.href).replace(/#.*$/, ''));
+        NAV.mode = 'hash';
+      } catch(e2){ NAV.mode = 'none'; }
+    }
+  })();
+  function navHashDepth(){
+    var m = /^#sv(\d+)$/.exec(String((window.location && window.location.hash) || ''));
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function navPush(layer){
+    if(NAV.stack.indexOf(layer) >= 0) return;          // 이미 쌓인 겹은 다시 쌓지 않는다
+    NAV.stack.push(layer);
+    if(NAV.mode === 'state'){
+      try { window.history.pushState({ sv: NAV.stack.length }, ''); }
+      catch(e){ NAV.mode = 'hash'; }
+    }
+    if(NAV.mode === 'hash'){
+      try { window.location.hash = 'sv' + NAV.stack.length; }
+      catch(e){ NAV.mode = 'none'; }
+    }
+  }
+  function navApply(layer){                            // 겹 하나를 화면에서 닫기
+    if(layer === 'biptoc') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseToc(); }
+    else if(layer === 'vact') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseAct(); }
+    else if(layer === 'vnote') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseNote(); }
+    else if(layer === 'vcmp') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseCmp(); }
+    else if(layer === 'vver') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseVer(); }
+    else if(layer === 'vsheet') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseSheet(); }
+    else if(layer === 'sdetail') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseDetail(); }
+    else if(layer === 'vtools') { if(window.SEOJAE && SEOJAE.Bible && SEOJAE.Bible._forceCloseTools) SEOJAE.Bible._forceCloseTools(); }
+    else if(layer === 'socc') { if(window.SEOJAE && SEOJAE.Bible && SEOJAE.Bible._forceCloseOcc) SEOJAE.Bible._forceCloseOcc(); }
+    updateToTop();
+  }
+  function navCloseTo(depth){
+    while(NAV.stack.length > depth) navApply(NAV.stack.pop());
+  }
+  function navStepBack(steps){                         // 쌓아 둔 히스토리 엔트리 되돌리기(유령 엔트리 방지)
+    if(NAV.mode === 'none' || steps <= 0) return;
+    var left = steps;
+    (function step(){
+      if(left-- <= 0) return;
+      try { window.history.back(); } catch(e){ return; }
+      if(left > 0) setTimeout(step, 70);
+    })();
+  }
+  function navClose(layer){                            // UI 버튼(‹, 닫기)으로 닫을 때
+    var i = NAV.stack.lastIndexOf(layer);
+    if(i < 0){ navApply(layer); return; }
+    var steps = NAV.stack.length - i;
+    navCloseTo(i);
+    navStepBack(steps);
+  }
+  function navPop(e){                                  // 폰·브라우저 뒤로가기에서 돌아올 때
+    if(NAV.mode === 'none') return;
+    var target = (NAV.mode === 'state') ? (((e && e.state && e.state.sv) | 0)) : navHashDepth();
+    if(target > NAV.stack.length) return;              // 앞으로 가기 — 되살릴 자료가 없어 화면은 그대로 둔다
+    navCloseTo(target);
+  }
+
+  // ── 테마 ──
+  var theme = LS.get('theme','auto');
+  function applyTheme(){
+    if(theme==='auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', theme);
+    $('#themeBtn').textContent = theme==='dark' ? '☾' : (theme==='light' ? '☀' : '◐');
+  }
+  $('#themeBtn').onclick = function(){
+    theme = theme==='auto' ? 'light' : (theme==='light' ? 'dark' : 'auto');
+    LS.set('theme', theme); applyTheme(); toast(theme==='auto'?'기기 설정 따름':(theme==='light'?'밝게':'어둡게'));
+  };
+  applyTheme();
+
+  // ── 오른쪽 아래 최상단 이동 버튼 ──
+  function updateToTop(){
+    var y = window.pageYOffset || document.documentElement.scrollTop || 0;
+    var b = $('#toTop');
+    if(b) b.classList.toggle('show', y > 260);
+  }
+  window.addEventListener('scroll', updateToTop, {passive:true});
+  window.addEventListener('resize', updateToTop);
+  if($('#toTop')) $('#toTop').onclick = function(){ window.scrollTo({top:0, behavior:'smooth'}); };
+
+  // ══════════ 설정 ══════════
+  function openSettings(){
+    $('#setBack').hidden = false;
+    var who = $('#who');
+    if(who) who.textContent = SEOJAE.Auth.email() || '—';
+    $('#appVer').textContent = '나의성경 · GitHub Pages 판 · ' + (window.__APP_BUILD || '');
+  }
+  function closeSettings(){ $('#setBack').hidden = true; }
+  $('#setBtn').onclick = function(){ if($('#setBack').hidden) openSettings(); else closeSettings(); };
+  $('#setClose').onclick = closeSettings;
+  $('#setBack').onclick = function(e){ if(e && e.target === this) closeSettings(); };
+  $('#signOut').onclick = function(){ closeSettings(); SEOJAE.Auth.signOut(); };
+  $('#swUpdate').onclick = function(){
+    if(!('serviceWorker' in navigator)){ toast('이 브라우저는 지원하지 않습니다'); return; }
+    navigator.serviceWorker.getRegistration().then(function(r){
+      if(r){ r.update(); toast('새 판을 확인했습니다'); } else toast('등록된 앱이 없습니다');
+    });
+  };
+
+  // ══════════ 밖(검증·진단)에서 읽는 손잡이 ══════════
+  window.__seojae = {
+    navPush: navPush, navClose: navClose,
+    navHas: function(l){ return NAV.stack.indexOf(l) >= 0; },
+    nav: function(){ return { mode: NAV.mode, stack: NAV.stack.slice() }; },
+    toast: toast
+  };
+
+  // 폰·브라우저 뒤로가기 연결
+  try { window.addEventListener('popstate', navPop); } catch(e){}
+  try { window.addEventListener('hashchange', function(){ if(NAV.mode === 'hash') navPop(null); }); } catch(e){}
+
+  // ══════════ 시작 ══════════
+  function startApp(){
+    var sub = $('#hdSub');
+    if(sub) sub.textContent = '성경 6종 역본 · 원어사전';
+    try { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible.open(); } catch(e){}
+  }
+
+  // 조용히 멈추는 일이 없도록 오류를 남긴다
+  window.addEventListener('unhandledrejection', function(e){
+    var m = (e && e.reason && (e.reason.message || e.reason)) || '알 수 없는 오류';
+    console.warn(m);
+  });
+  window.addEventListener('error', function(e){
+    if(e && e.message) console.warn(e.message);
+  });
+
+  window.__APP_BUILD = '2026-12-20.1';
+
+  // 설치된 PWA를 열자마자 백그라운드에서 새 판을 확인해 자동 갱신한다
+  (function checkForAppUpdate(){
+    try {
+      if(!navigator.serviceWorker || !navigator.serviceWorker.getRegistration) return;
+      var upd = function(){
+        navigator.serviceWorker.getRegistration().then(function(r){ if(r && r.update) r.update(); }).catch(function(){});
+      };
+      upd();
+      document.addEventListener('visibilitychange', function(){ if(document.visibilityState === 'visible') upd(); });
+    } catch(e){}
+  })();
+
+  SEOJAE.Auth.init(startApp);
+})();
