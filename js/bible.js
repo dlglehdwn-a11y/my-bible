@@ -452,19 +452,43 @@
     var nav = $('#bibChNav');
     if (nav) nav.hidden = !!B.q.trim();
   }
-  // 책을 넘나들며 장 이동 (책이 바뀌면 책 본문을 불러온다)
-  function gotoBookChapter(book, ch) {
+  // ══════════ 뒤로가기 기록에 장 이동 남기기 (PWA 백버튼 → 직전 장·책) ══════════
+  function pushChapLayer(prevB, prevC) {
+    var n = window.__seojae;
+    if (n && n.navPush) { try { n.navPush({ t: 'chap', b: prevB, c: prevC }); } catch (e) {} }
+  }
+  // 열린 절 메뉴가 있으면 먼저 닫고(뒤로가기 기록 정리까지 기다린 뒤) 다음 일을 한다
+  function afterCloseAct(fn) {
+    if (!ACT.open) { fn(); return; }
+    var n = window.__seojae;
+    if (!n || !n.navHas || !n.navHas('vact')) { hideAct(); fn(); return; }
+    var done = false;
+    var go = function () { if (done) return; done = true; window.removeEventListener('popstate', go); setTimeout(fn, 20); };
+    window.addEventListener('popstate', go);
+    closeAct();
+    setTimeout(go, 240);
+  }
+  // 책·장을 옮겨 그 자리를 그린다 (뒤로가기 기록은 부르는 쪽에서 쌓는다)
+  function applyLocation(book, ch, v) {
     if (!bookOf(book)) return;
-    if (ACT.open) closeAct();
     var cc = chapterCount(book);
-    ch = Math.max(1, Math.min(cc || 1, ch));
+    ch = Math.max(1, Math.min(cc || 1, ch || 1));
     B.book = book; B.ch = ch;
     LSset('bib.book', book); LSset('bib.ch', ch);
     if (B.q.trim()) { var qi = $('#bibQ'); if (qi) qi.value = ''; B.q = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true; }
     renderBar();
     $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
-    loadBook(book).then(function () { renderAll(); }).catch(function () {});
+    loadBook(book).then(function () { renderAll(); if (v) flashVerse(v); }).catch(function () {});
     window.scrollTo(0, 0);
+  }
+  // 책을 넘나들며 장 이동 (책이 바뀌면 책 본문을 불러온다)
+  function gotoBookChapter(book, ch) {
+    if (!bookOf(book)) return;
+    var cc = chapterCount(book);
+    ch = Math.max(1, Math.min(cc || 1, ch));
+    if (book === B.book && ch === B.ch) return;
+    var go = function () { if (ACT.open) hideAct(); pushChapLayer(B.book, B.ch); applyLocation(book, ch); };
+    if (ACT.open) afterCloseAct(go); else go();
   }
   function navChapter(dir) {
     var t = neighborChapter(dir);
@@ -630,15 +654,20 @@
     }
   }
   function gotoChapter(ch) {
-    if (ACT.open) closeAct();
     var cc = chapterCount(B.book);
     ch = Math.max(1, Math.min(cc, ch));
-    B.ch = ch; LSset('bib.ch', ch);
-    recordHist(B.book, B.ch);
-    renderBar();
-    $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
-    loadBook(B.book).then(function () { if (!B.q.trim()) renderVerses(); }).catch(function () {});
-    window.scrollTo(0, 0);
+    if (ch === B.ch) return;
+    var run = function () {
+      if (ACT.open) hideAct();
+      pushChapLayer(B.book, B.ch);
+      B.ch = ch; LSset('bib.ch', ch);
+      recordHist(B.book, B.ch);
+      renderBar();
+      $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
+      loadBook(B.book).then(function () { if (!B.q.trim()) renderVerses(); }).catch(function () {});
+      window.scrollTo(0, 0);
+    };
+    if (ACT.open) afterCloseAct(run); else run();
   }
 
   // ══════════ 원어사전 검색 ══════════
@@ -786,15 +815,11 @@
   function tocClose() { navCloseLayer('biptoc'); }
   function tocJump(v) {
     var book = T.book, ch = T.ch;
-    navCloseLayer('biptoc');
-    if (ACT.open) closeAct();
-    B.book = book; B.ch = ch; LSset('bib.book', book); LSset('bib.ch', ch);
-    renderBar();
-    $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
-    loadBook(book).then(function () {
-      if (B.q.trim()) { $('#bibQ').value = ''; B.q = ''; $('#bibQX').hidden = true; }
-      renderAll();
-      flashVerse(v);
+    var prevB = B.book, prevC = B.ch;
+    closeLayersThen(function () {
+      if (ACT.open) hideAct();
+      if (!(book === prevB && ch === prevC)) pushChapLayer(prevB, prevC);
+      applyLocation(book, ch, v);
     });
   }
   function flashVerse(v) {
@@ -1457,6 +1482,7 @@
       var st = n.nav().stack;
       if (!st.length) { fn(); return; }
       var top = st[st.length - 1];
+      if (top && typeof top === 'object') { fn(); return; }   // 장 이동 기록은 두고 겹쳐 열린 시트만 닫는다
       var done = false;
       var go = function () { if (done) return; done = true; window.removeEventListener('popstate', go); setTimeout(step, 25); };
       window.addEventListener('popstate', go);
@@ -1468,16 +1494,13 @@
   // 구절 참조 링크(눅20:42 · 행1:20 · 사용된 구절 목록)를 눌렀을 때 — 열린 겹을 닫고 그 장·절로 간다
   function gotoRef(code, ch, v) {
     if (!bookOf(code)) return;
+    var prevB = B.book, prevC = B.ch;
     closeLayersThen(function () {
+      if (ACT.open) hideAct();
       var cc = chapterCount(code);
-      ch = Math.max(1, Math.min(cc || 1, ch || 1));
-      B.book = code; B.ch = ch;
-      LSset('bib.book', code); LSset('bib.ch', ch);
-      if (B.q.trim()) { var qi = $('#bibQ'); if (qi) qi.value = ''; B.q = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true; }
-      renderBar();
-      $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
-      loadBook(code).then(function () { renderAll(); if (v) flashVerse(v); }).catch(function () {});
-      window.scrollTo(0, 0);
+      var tch = Math.max(1, Math.min(cc || 1, ch || 1));
+      if (!(code === prevB && tch === prevC)) pushChapLayer(prevB, prevC);
+      applyLocation(code, tch, v);
     });
   }
   function focusSearchFromOverlay() {
@@ -1503,6 +1526,7 @@
       el.onclick = function () {
         var code = el.dataset.b, ch = +el.dataset.c, v = +el.dataset.v;
         $('#bibBmPanel').hidden = true;
+        if (code !== B.book || ch !== B.ch) pushChapLayer(B.book, B.ch);
         B.book = code; B.ch = ch; LSset('bib.book', code); LSset('bib.ch', ch);
         renderBar();
         loadBook(code).then(function () { renderAll(); flashVerse(v); openActNew(code, ch, v); });
@@ -1722,6 +1746,7 @@
     history: function () { return B.hist.slice(); },
     openNoteFor: function (book, ch, v) {
       if (!bookOf(book)) return;
+      if (book !== B.book || ch !== B.ch) pushChapLayer(B.book, B.ch);
       B.book = book; B.ch = ch; LSset('bib.book', book); LSset('bib.ch', ch);
       renderBar();
       loadBook(book).then(function () {
@@ -1739,6 +1764,11 @@
     _forceCloseOcc: function () { hideOcc(); },
     _forceCloseVer: function () { hideVerMenu(); },
     _actNums: actNums,
+    _restoreChapter: function (b, c) {
+      if (ACT.open) hideAct();
+      if (!bookOf(b)) return;
+      applyLocation(b, c);
+    },
     setVer: function (v) { chooseVer(v); },
     state: function () {
       return { book: B.book, ch: B.ch, ver: effVer(), verWant: B.ver, gkj: B.vs.gkj.state, rnksv: B.vs.rnksv.state, modern: B.vs.modern.state, klb: B.vs.klb.state, kb: B.vs.kb.state,
@@ -1755,9 +1785,18 @@
 
   function tocJumpBook(book, ch, v) {
     if (!bookOf(book)) return;
-    B.book = book; B.ch = ch || 1; LSset('bib.book', book); LSset('bib.ch', B.ch);
-    renderBar();
-    loadBook(book).then(function () { renderAll(); if (v) { flashVerse(v); openActNew(book, B.ch, v); } });
+    ch = ch || 1;
+    var cc = chapterCount(book);
+    ch = Math.max(1, Math.min(cc || 1, ch));
+    var same = (book === B.book && ch === B.ch);
+    var run = function () {
+      B.book = book; B.ch = ch; LSset('bib.book', book); LSset('bib.ch', ch);
+      renderBar();
+      loadBook(book).then(function () { renderAll(); if (v) { flashVerse(v); openActNew(book, B.ch, v); } });
+    };
+    if (same) { run(); return; }
+    var go = function () { if (ACT.open) hideAct(); pushChapLayer(B.book, B.ch); run(); };
+    if (ACT.open) afterCloseAct(go); else go();
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind);

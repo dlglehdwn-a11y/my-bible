@@ -62,10 +62,14 @@
   // ══════════ 폰 뒤로가기(히스토리) ══════════
   // 겹쳐 열린 화면(절 메뉴·원어 시트·역본비교·목차 검색·기능 모음·사전 상세)을 뒤로가기로 한 겹씩 닫는다.
   // URL 인자 없이(state만) 넘기고, 그것도 막히는 환경에서는 해시(#svN)로 대신한다.
-  var NAV = { mode: 'none', stack: [] };
+  // 안드로이드 PWA 백버튼: 겹(모달·바텀시트)과 장 이동이 하나씩 history 엔트리로 쌓인다.
+  //   pushState({sv:N}, '', '.../#svN') + 주소 해시(#svN) + popstate 로 한 겹씩 되돌린다.
+  //   state가 날아가도 해시(#svN)로 되돌릴 깊이를 안다.
+  var NAV = { mode: 'none', stack: [], base: '' };
   (function(){
     try {
-      window.history.replaceState({ sv: 0 }, '');
+      NAV.base = window.location.pathname + window.location.search;
+      window.history.replaceState({ sv: 0 }, '', NAV.base);
       NAV.mode = 'state';
     } catch(e){
       try {
@@ -79,18 +83,23 @@
     return m ? parseInt(m[1], 10) : 0;
   }
   function navPush(layer){
-    if(NAV.stack.indexOf(layer) >= 0) return;          // 이미 쌓인 겹은 다시 쌓지 않는다
+    if(typeof layer === 'string' && NAV.stack.indexOf(layer) >= 0) return;   // 이미 쌓인 겹은 다시 쌓지 않는다(장 이동은 매번 쌓는다)
     NAV.stack.push(layer);
+    var n = NAV.stack.length;
     if(NAV.mode === 'state'){
-      try { window.history.pushState({ sv: NAV.stack.length }, ''); }
+      try { window.history.pushState({ sv: n }, '', NAV.base + '#sv' + n); }
       catch(e){ NAV.mode = 'hash'; }
     }
     if(NAV.mode === 'hash'){
-      try { window.location.hash = 'sv' + NAV.stack.length; }
+      try { window.location.hash = 'sv' + n; }
       catch(e){ NAV.mode = 'none'; }
     }
   }
   function navApply(layer){                            // 겹 하나를 화면에서 닫기
+    if(layer && typeof layer === 'object'){            // 장 이동 기록 — 그 자리로 되돌린다
+      if(layer.t === 'chap' && window.SEOJAE && SEOJAE.Bible && SEOJAE.Bible._restoreChapter) SEOJAE.Bible._restoreChapter(layer.b, layer.c);
+      updateToTop(); return;
+    }
     if(layer === 'biptoc') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseToc(); }
     else if(layer === 'vact') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseAct(); }
     else if(layer === 'vnote') { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible._forceCloseNote(); }
@@ -121,11 +130,11 @@
     navCloseTo(i);
     navStepBack(steps);
   }
-  function navPop(e){                                  // 폰·브라우저 뒤로가기에서 돌아올 때
+  function navPop(e){                                  // 폰·브라우저 뒤로가기에서 돌아올 때 (popstate · 해시)
     if(NAV.mode === 'none') return;
-    var target = (NAV.mode === 'state') ? (((e && e.state && e.state.sv) | 0)) : navHashDepth();
-    if(target > NAV.stack.length) return;              // 앞으로 가기 — 되살릴 자료가 없어 화면은 그대로 둔다
-    navCloseTo(target);
+    var sv = (e && e.state && typeof e.state.sv === 'number') ? e.state.sv : navHashDepth();
+    if(sv > NAV.stack.length) return;                  // 앞으로 가기 — 되살릴 자료가 없어 화면은 그대로 둔다
+    navCloseTo(sv);
   }
 
   // ── 테마 ──
