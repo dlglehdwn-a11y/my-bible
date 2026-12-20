@@ -340,13 +340,25 @@
     return null;
   }
   // ── 드라이브 역본 불러오기 (개역개정·표준새번역·현대어성경·현대인의성경·우리말성경) ──
+  // 구글 토큰이 살아 있거나, 이 기기에 오프라인 패키지(IndexedDB 저장 역본)가 있으면 불러올 수 있다.
+  function canLoadVer() {
+    try {
+      if (S.Auth && S.Auth.valid && S.Auth.valid()) return true;
+      if (S.Offline && S.Offline.isAvailable && S.Offline.isAvailable()) return true;
+    } catch (e) {}
+    return false;
+  }
+  function isOfflineRead() {
+    try {
+      return !(S.Auth && S.Auth.valid && S.Auth.valid()) && !!(S.Offline && S.Offline.isAvailable && S.Offline.isAvailable());
+    } catch (e) { return false; }
+  }
   function tryVer(v) {
     if (v === 'krv') return Promise.resolve();
     var s = B.vs[v]; if (!s) return Promise.resolve();
     if (s.state === 'ok') return Promise.resolve();
     if (s.state === 'loading' && s.p) return s.p;
-    var authed = !!(S.Auth && S.Auth.valid && S.Auth.valid());
-    if (!authed) { s.state = 'none'; return Promise.resolve(); }
+    if (!canLoadVer()) { s.state = 'none'; return Promise.resolve(); }
     s.state = 'loading';
     s.p = Promise.resolve().then(function () {
       var fn = S.API && S.API[VERS[v].api];
@@ -501,8 +513,9 @@
     if (B.ver !== 'krv') {
       var st = B.vs[B.ver].state;
       if (st === 'loading') return verLabel(B.ver) + ' 불러오는 중…';
-      if (st === 'idle' && !(S.Auth && S.Auth.valid && S.Auth.valid())) return '로그인 후 드라이브에서 불러옵니다 · 눌러서 역본 선택';
+      if (st === 'idle' && !canLoadVer()) return '로그인 후 드라이브에서 불러옵니다 · 눌러서 역본 선택';
       if (st === 'none' && ev !== B.ver) return verLabel(B.ver) + '을 불러오지 못해 ' + verLabel(ev) + '으로 보는 중';
+      if (st === 'ok' && isOfflineRead()) return verLabel(B.ver) + ' · 오프라인 저장본';
     }
     return VERS[ev].note;
   }
@@ -541,10 +554,10 @@
       B.ver = 'krv'; LSset('bib.ver', 'krv'); closeVerMenu(); renderAll(); toast('개역한글로 봅니다'); return;
     }
     if (B.vs[v].state === 'none') {
-      if (S.Auth && S.Auth.valid && S.Auth.valid()) B.vs[v].state = 'idle';
+      if (canLoadVer()) B.vs[v].state = 'idle';
       else { toast(VERS[v].label + '은 구글 로그인 후 드라이브에서 불러옵니다'); return; }
     }
-    if (B.vs[v].state !== 'ok' && !(S.Auth && S.Auth.valid && S.Auth.valid())) {
+    if (B.vs[v].state !== 'ok' && !canLoadVer()) {
       toast(VERS[v].label + '은 구글 로그인 후 드라이브에서 불러옵니다'); return;
     }
     B.ver = v; LSset('bib.ver', v); closeVerMenu(); renderAll();
@@ -628,8 +641,8 @@
     var el = $('#bibBmCount'); if (el) el.textContent = n;
   }
   function loadCurrentVer() {
-    // 로그인돼 있으면 지금 골라 둔 역본(기본 개역개정)을 불러온다. 로그인 전 'none' 이였던 것은 다시 시도.
-    if (!(S.Auth && S.Auth.valid && S.Auth.valid())) return;
+    // 로그인돼 있거나 오프라인 저장본이 있으면 지금 골라 둔 역본(기본 개역개정)을 불러온다. 'none' 이였던 것은 다시 시도.
+    if (!canLoadVer()) return;
     var v = B.ver === 'krv' ? null : B.ver;
     if (!v) return;
     if (B.vs[v].state === 'none') B.vs[v].state = 'idle';
@@ -1075,7 +1088,7 @@
     if (pvn) pvn.textContent = multi ? '' : (CMP.v > 1 ? String(CMP.v - 1) : '');
     if (nxn) nxn.textContent = multi ? '' : (CMP.v < mx ? String(CMP.v + 1) : '');
     var cols = $('#cmpCols'); if (!cols) return;
-    var loggedIn = !!(S.Auth && S.Auth.valid && S.Auth.valid());
+    var loggedIn = canLoadVer();
     var html = '';
     VER_ORDER.forEach(function (vk) {
       var info = VERS[vk];
@@ -1112,7 +1125,7 @@
     navPushLayer('vcmp');
     renderCmp();
     // 불러오지 않은 드라이브 역본은 이 화면을 열 때 함께 불러온다
-    if (S.Auth && S.Auth.valid && S.Auth.valid()) {
+    if (canLoadVer()) {
       VER_ORDER.forEach(function (vk) {
         if (vk === 'krv') return;
         if (B.vs[vk].state === 'none') B.vs[vk].state = 'idle';
@@ -1772,6 +1785,7 @@
     setVer: function (v) { chooseVer(v); },
     state: function () {
       return { book: B.book, ch: B.ch, ver: effVer(), verWant: B.ver, gkj: B.vs.gkj.state, rnksv: B.vs.rnksv.state, modern: B.vs.modern.state, klb: B.vs.klb.state, kb: B.vs.kb.state,
+        offline: isOfflineRead(), offlinePack: !!(S.Offline && S.Offline.isAvailable && S.Offline.isAvailable()),
         vmenu: !$('#bibVerMenu').hidden, strong: !!B.strong, morph: !!B.morph,
         q: B.q, act: !$('#bibAct').hidden, actV: ACT.v, actSel: ACT.open ? actNums() : [], actTitle: $('#actTitle') ? $('#actTitle').textContent : '',
         cmp: !$('#bibCmp').hidden, cmpV: CMP.v, noteDlg: !$('#bibNote').hidden,

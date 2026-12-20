@@ -163,8 +163,8 @@
   // ══════════ 설정 ══════════
   function openSettings(){
     $('#setBack').hidden = false;
-    var who = $('#who');
-    if(who) who.textContent = SEOJAE.Auth.email() || '—';
+    refreshOfflineUI();
+    refreshOffCard();
     $('#appVer').textContent = '나의성경 · GitHub Pages 판 · ' + (window.__APP_BUILD || '');
   }
   function closeSettings(){ $('#setBack').hidden = true; }
@@ -178,6 +178,160 @@
       if(r){ r.update(); toast('새 판을 확인했습니다'); } else toast('등록된 앱이 없습니다');
     });
   };
+
+  // ══════════ 오프라인 패키지 저장 · 오프라인 모드 (v2) ══════════
+  var OFFLINE = window.SEOJAE && window.SEOJAE.Offline;
+  var OFF = { info: null, busy: false };
+
+  function pad2(n){ return (n < 10 ? '0' : '') + n; }
+  function fmtSavedAt(ms){
+    try{
+      var d = new Date(ms || Date.now());
+      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+    } catch(e){ return ''; }
+  }
+  function offPct(p){
+    var per = 100 / p.total;
+    if(p.phase === 'start') return (p.step - 1) * per;
+    if(p.phase === 'files') return (p.step - 1 + (p.totalFiles ? (p.done / p.totalFiles) : 1)) * per;
+    return p.step * per;
+  }
+  function offStepText(p){
+    var head = p.step + '/' + p.total + ' ' + p.label;
+    if(p.phase === 'start') return head + ' 받는 중…';
+    if(p.phase === 'files') return head + ' 받는 중… (' + p.done + '/' + p.totalFiles + ')';
+    if(p.phase === 'done') return head + ' 저장 완료';
+    return head;
+  }
+  function setOffUi(info, prog){
+    var stat = $('#offStat'), pbox = $('#offProg'), bar = $('#offBar'), step = $('#offStep'),
+        saveBtn = $('#offSave'), clearBtn = $('#offClear');
+    if(!stat) return;
+    if(prog && prog.active){
+      stat.textContent = '오프라인 저장 중…';
+      stat.classList.remove('done');
+      if(pbox) pbox.hidden = false;
+      if(bar) bar.style.width = Math.max(0, Math.min(100, prog.pct || 0)) + '%';
+      if(step){ step.hidden = false; step.textContent = prog.text || ''; }
+      if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = '⏳ 저장 중…'; }
+      if(clearBtn) clearBtn.hidden = true;
+      return;
+    }
+    if(saveBtn){ saveBtn.disabled = false; saveBtn.textContent = '📦 전체 오프라인 저장'; }
+    if(info && info.complete){
+      stat.textContent = '저장 완료 · 6종 역본 · 원어사전 · 약 ' + OFFLINE.formatBytes(info.totalBytes) + ' (' + fmtSavedAt(info.savedAt) + ' 저장)';
+      stat.classList.add('done');
+      if(pbox) pbox.hidden = false;
+      if(bar) bar.style.width = '100%';
+      if(step){ step.hidden = false; step.textContent = '✅ 오프라인 저장 완료 — 인터넷 없이도 6종 역본·원어사전을 볼 수 있습니다.'; }
+      if(clearBtn) clearBtn.hidden = false;
+    } else {
+      stat.textContent = '미저장';
+      stat.classList.remove('done');
+      if(pbox) pbox.hidden = true;
+      if(bar) bar.style.width = '0%';
+      if(step){ step.hidden = true; step.textContent = ''; }
+      if(clearBtn) clearBtn.hidden = true;
+    }
+  }
+  function refreshOffCard(){
+    if(!OFFLINE || !$('#offStat') || OFF.busy) return;
+    OFFLINE.info().then(function(info){
+      if(OFF.busy) return;
+      OFF.info = info;
+      setOffUi(info);
+      refreshOfflineUI();
+    });
+  }
+  function refreshOfflineUI(){
+    if(!window.SEOJAE || !SEOJAE.Auth) return;
+    var off = !!(SEOJAE.Auth.isOfflineMode && SEOJAE.Auth.isOfflineMode());
+    var valid = !!(SEOJAE.Auth.valid && SEOJAE.Auth.valid());
+    var banner = $('#offBanner'); if(banner) banner.hidden = !off;
+    var who = $('#who');
+    if(who) who.textContent = off ? '구글 계정 연결 안 됨' : (SEOJAE.Auth.email() || '—');
+    var ml = $('#offModeLine'); if(ml) ml.hidden = !off;
+    var so = $('#signOut'); if(so) so.hidden = off;
+    var oc = $('#offConnect'); if(oc) oc.hidden = !off;
+    var hint = $('#offHint');
+    if(hint){
+      var dismissed = LS.get('off.hint', false);
+      var saved = !!(OFF.info && OFF.info.complete);
+      hint.hidden = !(valid && !off && !dismissed && !saved);
+    }
+  }
+  function setOffMsg(txt){
+    var m = $('#offMsg');
+    if(!m) return;
+    if(!txt){ m.hidden = true; m.textContent = ''; return; }
+    m.hidden = false; m.textContent = txt;
+  }
+  if($('#offSave')) $('#offSave').onclick = function(){
+    if(OFF.busy || !OFFLINE) return;
+    setOffMsg('');
+    OFF.busy = true;
+    setOffUi(null, { active: true, pct: 0, text: '0/7 시작하는 중…' });
+    OFFLINE.saveAll(function(p){
+      setOffUi(null, { active: true, pct: offPct(p), text: offStepText(p) });
+    }).then(function(info){
+      OFF.busy = false; OFF.info = info;
+      setOffUi(info);
+      refreshOfflineUI();
+      toast('오프라인 패키지를 저장했습니다');
+    }).catch(function(err){
+      OFF.busy = false;
+      var m = (err && (err.message || err.type)) || '오류가 났습니다';
+      if(err && err.code === 'AUTH') m = '구글 계정을 연결해야 저장할 수 있어요';
+      setOffMsg('저장하지 못했어요 — ' + m);
+      OFFLINE.info().then(function(info){ OFF.info = info; setOffUi(info); refreshOfflineUI(); });
+    });
+  };
+  if($('#offClear')) $('#offClear').onclick = function(){
+    if(OFF.busy || !OFFLINE) return;
+    var btn = this;
+    OFF.busy = true; btn.disabled = true;
+    OFFLINE.clear().then(function(){
+      OFF.busy = false; btn.disabled = false;
+      OFF.info = { complete: false, savedAt: 0, totalBytes: 0, count: 0, versions: [] };
+      setOffUi(OFF.info);
+      setOffMsg('');
+      refreshOfflineUI();
+      toast('오프라인 저장을 비웠습니다');
+      var valid = !!(SEOJAE.Auth && SEOJAE.Auth.valid && SEOJAE.Auth.valid());
+      if(!valid){
+        closeSettings();
+        SEOJAE.Auth.requireLogin('오프라인 저장을 비웠습니다. 구글 계정으로 열면 다시 불러옵니다.');
+      }
+    }).catch(function(){
+      OFF.busy = false; btn.disabled = false;
+      toast('오프라인 저장을 비우지 못했습니다');
+    });
+  };
+  function connectGoogle(btn){
+    if(!SEOJAE.Auth || !SEOJAE.Auth.reauth) return;
+    var label = btn ? btn.textContent : '';
+    if(btn){ btn.disabled = true; btn.textContent = '구글 계정 확인 중…'; }
+    SEOJAE.Auth.reauth().then(function(){
+      if(btn){ btn.disabled = false; btn.textContent = label; }
+      refreshOfflineUI();
+      setOffMsg('');
+      toast('구글 계정에 연결했습니다');
+      try { if(window.SEOJAE && SEOJAE.Bible && SEOJAE.Bible.open) SEOJAE.Bible.open(); } catch(e){}
+    }).catch(function(err){
+      if(btn){ btn.disabled = false; btn.textContent = label; }
+      var m = (err && (err.type || err.message || err.error)) || '로그인하지 못했습니다';
+      if(/popup|blocked/i.test(String(m))) m = '로그인 창이 막혔어요. 팝업을 허용한 뒤 다시 눌러 주세요.';
+      setOffMsg('구글 계정에 연결하지 못했어요 — ' + m);
+    });
+  }
+  if($('#offConnect')) $('#offConnect').onclick = function(){ connectGoogle(this); };
+  if($('#offConnect2')) $('#offConnect2').onclick = function(){ connectGoogle(this); };
+  if($('#offHintGo')) $('#offHintGo').onclick = function(){ openSettings(); };
+  if($('#offHintX')) $('#offHintX').onclick = function(){
+    LS.set('off.hint', true);
+    var h = $('#offHint'); if(h) h.hidden = true;
+  };
+  try { window.addEventListener('seojae-authchange', function(){ refreshOfflineUI(); }); } catch(e){}
 
   // ══════════ 밖(검증·진단)에서 읽는 손잡이 ══════════
   window.__seojae = {
@@ -195,6 +349,7 @@
   function startApp(){
     var sub = $('#hdSub');
     if(sub) sub.textContent = '성경 6종 역본 · 원어사전';
+    refreshOfflineUI();
     try { if(window.SEOJAE && SEOJAE.Bible) SEOJAE.Bible.open(); } catch(e){}
   }
 
@@ -207,7 +362,7 @@
     if(e && e.message) console.warn(e.message);
   });
 
-  window.__APP_BUILD = '2026-12-20.1';
+  window.__APP_BUILD = '2026-12-20.2';
 
   // 설치된 PWA를 열자마자 백그라운드에서 새 판을 확인해 자동 갱신한다
   (function checkForAppUpdate(){
@@ -221,5 +376,17 @@
     } catch(e){}
   })();
 
-  SEOJAE.Auth.init(startApp);
+  // 시작 — 이 기기에 오프라인 패키지(IndexedDB 저장 역본)가 있으면 토큰이 없거나 만료돼도
+  // 로그인 문(#gate)으로 막지 않고 오프라인 모드로 바로 연다
+  (function boot(){
+    if(!OFFLINE || !OFFLINE.hasPack || !OFFLINE.info){ SEOJAE.Auth.init(startApp); return; }
+    OFFLINE.hasPack().then(function(){
+      return OFFLINE.info().then(function(info){ OFF.info = info; }).catch(function(){});
+    }).then(function(){
+      SEOJAE.Auth.init(startApp, { allowOffline: OFFLINE.isAvailable() });
+      refreshOfflineUI();
+    }).catch(function(){
+      SEOJAE.Auth.init(startApp);
+    });
+  })();
 })();

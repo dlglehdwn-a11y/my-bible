@@ -19,7 +19,18 @@
   var tokenClient = null;
   var gisLoading = null;
   var state = { at: '', exp: 0, email: LSget('seojae.email') || '' };
+  var offlineMode = false;     // 오프라인 패키지로 여는 중(구글 토큰 없음) — v2
   var readyCb = null;
+
+  // 이 기기에 오프라인 패키지(IndexedDB의 저장 역본)가 있는가 — data.js(S.Offline)의 동기 플래그
+  function hasOfflinePack() {
+    try { return !!(S.Offline && S.Offline.isAvailable && S.Offline.isAvailable()); } catch (e) { return false; }
+  }
+  function setOfflineMode(on) {
+    offlineMode = !!on;
+    try { document.documentElement.classList.toggle('app-offline', offlineMode); } catch (e) {}
+    try { window.dispatchEvent(new Event('seojae-authchange')); } catch (e) {}
+  }
   var signingIn = false;
   var pendingReq = null;   // 지금 GIS에 보낸 토큰 요청 하나
   var refreshP = null;     // 진행 중인 무음 갱신(같은 요청은 합친다)
@@ -148,6 +159,7 @@
         var e2 = new Error(msg); e2.code = 'ACCOUNT'; throw e2;
       }
       saveToken(tok, email || state.email);
+      setOfflineMode(false);
       hideGate();
       var who = ui('#who');
       if (who) who.textContent = state.email;
@@ -180,19 +192,32 @@
   }
 
   var Auth = {
-    /** 앱 시작: 저장된 토큰이 살아 있으면 바로 cb, 아니면 로그인 화면을 띄운다 */
-    init: function (cb) {
+    /** 앱 시작: 저장된 토큰이 살아 있으면 바로 cb, 아니면 로그인 화면을 띄운다.
+     *  opts.allowOffline 이고 이 기기에 오프라인 패키지(IndexedDB 저장 역본)가 있으면
+     *  토큰이 없거나 만료돼도 로그인 문(#gate)으로 막지 않고 오프라인 모드로 바로 cb 한다. */
+    init: function (cb, opts) {
       readyCb = cb;
+      opts = opts || {};
       var who = ui('#who');
       if (restore()) {
         if (who) who.textContent = state.email;
         hideGate();
         readyCb = null;
+        setOfflineMode(false);
         cb();
         // 곧 만료되면 조용히 새 토큰을 받아 둔다(실패해도 앱은 그대로 쓴다)
         if (state.exp - Date.now() < 6 * 60 * 1000) Auth.refresh().catch(function () {});
         return;
       }
+      if (opts.allowOffline && hasOfflinePack()) {
+        if (who) who.textContent = '구글 계정 연결 안 됨';
+        hideGate();
+        readyCb = null;
+        setOfflineMode(true);
+        cb();
+        return;
+      }
+      setOfflineMode(false);
       var g = ui('#gate');
       if (g) g.hidden = false;
       var b = ui('#gateBtn');
@@ -247,16 +272,39 @@
       state.at = ''; state.exp = 0;
       LSset(LS_KEY, null);
       try { if (at && window.google) window.google.accounts.oauth2.revoke(at, function () {}); } catch (e) {}
+      if (hasOfflinePack()) {
+        // 오프라인 패키지가 있으면 로그인 문 대신 오프라인 모드로 계속 본다
+        if (ui('#who')) ui('#who').textContent = '구글 계정 연결 안 됨';
+        hideGate();
+        setOfflineMode(true);
+        return;
+      }
+      setOfflineMode(false);
       var g = ui('#gate');
       if (g) g.hidden = false;
       var e = ui('#gateMsg');
       if (e) e.textContent = '구글 계정으로 열면 나의성경이 열립니다.';
     },
 
+    /** 오프라인 저장을 비운 뒤처럼 다시 로그인 문을 띄워야 할 때 */
+    requireLogin: function (msg) {
+      state.at = ''; state.exp = 0;
+      LSset(LS_KEY, null);
+      setOfflineMode(false);
+      var g = ui('#gate');
+      if (g) g.hidden = false;
+      var e = ui('#gateMsg');
+      if (e && msg) e.textContent = msg;
+      var b = ui('#gateBtn');
+      if (b) { b.disabled = false; b.textContent = '구글 계정으로 열기'; }
+    },
+
     email: function () { return state.email; },
 
+    isOfflineMode: function () { return offlineMode; },
+
     /** 진단용 — 밖에서는 읽기만 */
-    state: function () { return { email: state.email, exp: state.exp, hasToken: !!state.at, valid: !!(state.at && state.exp > Date.now()) }; }
+    state: function () { return { email: state.email, exp: state.exp, hasToken: !!state.at, valid: !!(state.at && state.exp > Date.now()), offlineMode: offlineMode }; }
   };
 
   S.Auth = Auth;

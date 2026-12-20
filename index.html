@@ -574,6 +574,32 @@
   .toTop svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
   @media(max-width:430px){ .plaque h1{font-size:18px} }
 
+  /* ══════ v2 오프라인 패키지 · 오프라인 모드 ══════ */
+  .off-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;
+    background:color-mix(in srgb,var(--gold) 14%,var(--card));border:1px solid color-mix(in srgb,var(--gold) 40%,var(--line));font-size:12px;line-height:1.45;color:var(--ink2)}
+  .off-banner .off-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--gold)}
+  .off-banner b{flex:none;color:var(--ink);font-size:12.5px;letter-spacing:-.2px}
+  .off-banner .off-txt{min-width:0;flex:1}
+  .off-banner .off-conn{flex:none;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--seal) 45%,var(--line));
+    background:var(--card);color:var(--seal);font-size:11.5px;font-weight:700}
+  .off-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;
+    background:var(--card2);border:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--ink2)}
+  .off-hint .oh-txt{min-width:0;flex:1}
+  .off-hint button{flex:none;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:11.5px;font-weight:700;color:var(--ink)}
+  .off-hint .oh-go{background:var(--seal);color:#fff6ea;border-color:transparent}
+  .off-card{padding:11px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
+  .off-stat{margin:0;font-size:13px;font-weight:700;color:var(--ink);line-height:1.5;word-break:keep-all}
+  .off-stat.done{color:var(--gold)}
+  .off-prog{height:8px;border-radius:6px;background:var(--line);overflow:hidden;margin:9px 0 0}
+  .off-bar{height:100%;width:0;border-radius:6px;background:linear-gradient(90deg,var(--seal),var(--gold));transition:width .2s}
+  .off-step{margin:7px 0 0;font-size:11.5px;color:var(--ink2);line-height:1.5;word-break:keep-all}
+  .off-msg{margin:7px 0 0;font-size:11.5px;color:var(--seal);line-height:1.5;word-break:keep-all}
+  .off-card .set-btn{margin-top:9px}
+  .off-card .set-btn:disabled{opacity:.65}
+  .off-card #offClear{color:var(--seal)}
+  .off-mode-line{margin:-2px 0 8px;font-size:12px;font-weight:700;color:var(--gold)}
+  .off-desc{margin:8px 0 0;font-size:11.5px;line-height:1.55;color:var(--ink3);word-break:keep-all}
+
 </style>
 </head>
 <body>
@@ -582,7 +608,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=Noto+Serif+KR:wght@400;600&family=Noto+Serif:ital,wght@0,400;0,600;1,400&family=Noto+Serif+Hebrew:wght@400;600&display=swap">
 <div class="wrap">
   <header class="plaque">
-    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=1" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=2" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
     <div style="min-width:0;flex:1">
       <h1>나의성경</h1>
       <p class="sub" id="hdSub">성경 6종 역본 · 원어사전</p>
@@ -593,6 +619,17 @@
 
   <!-- ══ 성경·원어 (나의성경 본 화면) ══ -->
   <section class="pane" id="pane-bible">
+    <!-- v2 오프라인 모드 상태 표시 · 구글 계정 연결 -->
+    <div class="off-banner" id="offBanner" hidden>
+      <span class="off-dot"></span><b>오프라인 모드</b><span class="off-txt">기기에 저장된 성경으로 보는 중</span>
+      <button type="button" class="off-conn" id="offConnect2">구글 계정 연결</button>
+    </div>
+    <!-- v2 1회 안내 — 오프라인 패키지 저장 전 -->
+    <div class="off-hint" id="offHint" hidden>
+      <span class="oh-txt">📦 오프라인 패키지를 저장해 두면 인터넷 없이도 6종 역본·원어사전을 볼 수 있어요.</span>
+      <button type="button" class="oh-go" id="offHintGo">저장하기</button>
+      <button type="button" id="offHintX" aria-label="안내 닫기">✕</button>
+    </div>
     <div class="bib-bar">
       <button class="bib-pick" id="bibPick" title="성경 목차 검색">
         <span class="ic">📖</span>
@@ -821,11 +858,11 @@
 <!-- ══ 로그인 문 ══ -->
 <div class="gate" id="gate" hidden>
   <div class="gate-box">
-    <div class="seal" style="margin:0 auto 14px;width:64px;height:64px;padding:0;overflow:hidden;border-radius:14px"><img src="./icons/icon-192.png?v=1" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div class="seal" style="margin:0 auto 14px;width:64px;height:64px;padding:0;overflow:hidden;border-radius:14px"><img src="./icons/icon-192.png?v=2" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
     <h2>나의성경</h2>
     <p id="gateMsg">동주 님 구글 계정으로 열면 나의성경이 열립니다.<br>개역개정·표준새번역·현대어성경·현대인의성경·우리말성경은 드라이브에서 바로 받아옵니다.</p>
     <button id="gateBtn" class="gate-btn">구글 계정으로 열기</button>
-    <p class="gate-fine">이 기기에서만 쓰는 로그인입니다. 성경 본문은 앱에 저장되지 않습니다.<br>
+    <p class="gate-fine">이 기기에서만 쓰는 로그인입니다. 설정에서 [📦 전체 오프라인 저장]을 누르면 성경 본문이 이 기기에 저장됩니다.<br>
     처음 한 번만 구글의 '확인되지 않은 앱' 경고가 뜹니다 — <b>고급 → 계속</b>을 누르면 다시 묻지 않습니다.</p>
   </div>
 </div>
@@ -840,7 +877,20 @@
     <div class="set-body">
       <p class="lbl">로그인한 계정</p>
       <p class="set-line" id="who">—</p>
+      <p class="off-mode-line" id="offModeLine" hidden>오프라인 모드 — 기기에 저장된 성경으로 보는 중</p>
       <button class="set-btn" id="signOut">다른 계정으로 바꾸기</button>
+      <button class="set-btn" id="offConnect" hidden>구글 계정 연결하기</button>
+      <hr class="set-hr">
+      <p class="lbl">📦 오프라인 패키지 저장</p>
+      <div class="off-card" id="offCard">
+        <p class="off-stat" id="offStat">미저장</p>
+        <div class="off-prog" id="offProg" hidden><div class="off-bar" id="offBar"></div></div>
+        <p class="off-step" id="offStep" hidden></p>
+        <button class="set-btn" id="offSave" type="button">📦 전체 오프라인 저장</button>
+        <button class="set-btn" id="offClear" type="button" hidden>🗑 오프라인 저장 비우기</button>
+        <p class="off-msg" id="offMsg" hidden></p>
+        <p class="off-desc">6종 역본과 원어사전·원어분해 66권을 이 기기에 저장해, 인터넷 없이도 끊김 없이 읽을 수 있습니다.</p>
+      </div>
       <hr class="set-hr">
       <p class="lbl">앱</p>
       <p class="set-line" id="appVer">—</p>
@@ -854,12 +904,12 @@
 <div class="toast" id="toast"></div>
 
 
-<script src="./config.js?v=1"></script>
-<script src="./js/auth.js?v=1"></script>
-<script src="./js/data.js?v=1"></script>
-<script src="./js/bible.js?v=1"></script>
-<script src="./js/bible-tools.js?v=1"></script>
-<script src="./js/app.js?v=1"></script>
+<script src="./config.js?v=2"></script>
+<script src="./js/auth.js?v=2"></script>
+<script src="./js/data.js?v=2"></script>
+<script src="./js/bible.js?v=2"></script>
+<script src="./js/bible-tools.js?v=2"></script>
+<script src="./js/app.js?v=2"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {

@@ -1,27 +1,57 @@
-/* 나의성경 — 서비스 워커
- * 앱 껍데기(HTML·CSS·JS·아이콘)와 내장 성경 데이터(개역한글·원어)만 캐시한다.
- * 드라이브 비공개 성경 본문 5종은 로그인한 계정의 드라이브 API에서 매번 새로 받으므로
- * 여기 저장하지 않는다(기기에 남기지 않는 것이 원칙).
+/* 나의성경 — 서비스 워커 (v2)
+ * - VERSION('my-bible-v2') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
+ * - DATA_CACHE('my-bible-data-v2') 캐시: 오프라인 패키지 데이터 —
+ *     개역한글 66권(data/krv/*.json) · 원어분해 66권(data/orig/*.json) ·
+ *     원어사전(data/strongs.json) · 문법해설(data/morph-ko.json) · 사용 구절 색인(data/strong-verses.json)
+ *   화면의 [📦 전체 오프라인 저장]이 OFFLINE_PRECACHE_DATA 메시지로 precacheData() 를 불러
+ *   이 캐시를 한꺼번에 채운다. 오프라인에서 66권·원어사전·사용 구절 검색이 모두 이 캐시로 동작한다.
+ * - 드라이브 비공개 성경 본문 5종은 여기(서비스 워커 캐시)에 저장하지 않는다 —
+ *   앱의 IndexedDB(my-bible-offline-v1, js/data.js)에만 저장된다.
  *
  * 판을 올릴 때는 반드시 VERSION과 index.html의 ?v= 번호를 함께 올린다.
  * - install: 모든 껍데기를 HTTP 캐시를 건너뛰고(cache: 'reload') 새로 받아 캐시한 뒤
  *   skipWaiting()으로 새 워커를 바로 활성화한다.
- * - activate: 이 앱의 옛 판 캐시(my-bible-*)만 지우고 clients.claim()으로 열린 화면을 즉시 넘겨받는다.
+ * - activate: 이 앱의 옛 껍데기 캐시(my-bible-*)만 지우고 clients.claim()으로 열린 화면을 즉시 넘겨받는다.
  *   (같은 출처의 다른 앱 교회 사역 서재의 seojae-* 캐시는 건드리지 않는다)
+ *   오프라인 패키지 데이터 캐시(DATA_CACHE)는 판을 올려도 보존한다 — 껍데기만 새로 받는다.
  * - index.html: controllerchange가 오면 한 번 새로고침해 새 판을 바로 보여 준다.
  */
-const VERSION = 'my-bible-v1';
+const VERSION = 'my-bible-v2';
 // v1 (2026-12-20): 교회 사역 서재에서 성경·원어를 독립 PWA 「나의성경」으로 분리 구축
 // 2026-12-20: 절 다중 선택 · 원어사전 업그레이드(사용 구절·어원·내용복사) · 뒤로가기(모달·장 이동) 기록 추가
+// v2 (2026-12-20): 오프라인 패키지 — IndexedDB(my-bible-offline-v1) + DATA_CACHE(my-bible-data-v2) 일괄 프리캐시
+const DATA_CACHE = 'my-bible-data-v2';
+const BOOKS = [
+  'Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch',
+  'Ezr', 'Neh', 'Est', 'Job', 'Psa', 'Pro', 'Ecc', 'Sng', 'Isa', 'Jer', 'Lam', 'Ezk', 'Dan', 'Hos',
+  'Jol', 'Amo', 'Oba', 'Jon', 'Mic', 'Nam', 'Hab', 'Zep', 'Hag', 'Zec', 'Mal', 'Mat', 'Mrk', 'Luk',
+  'Jhn', 'Act', 'Rom', '1Co', '2Co', 'Gal', 'Eph', 'Php', 'Col', '1Th', '2Th', '1Ti', '2Ti', 'Tit',
+  'Phm', 'Heb', 'Jas', '1Pe', '2Pe', '1Jn', '2Jn', '3Jn', 'Jud', 'Rev'
+];
+
+/** 오프라인 패키지 데이터 목록 — kind: 'krv'(개역한글 66권+meta) · 'orig'(원어분해 66권+원어사전 3종) · 그 밖은 전부 */
+function dataUrls(kind) {
+  const out = [];
+  if (!kind || kind === 'krv') {
+    BOOKS.forEach((b) => out.push('./data/krv/' + b + '.json'));
+    out.push('./data/meta.json');
+  }
+  if (!kind || kind === 'orig') {
+    BOOKS.forEach((b) => out.push('./data/orig/' + b + '.json'));
+    out.push('./data/strongs.json', './data/morph-ko.json', './data/strong-verses.json');
+  }
+  return out;
+}
+
 const SHELL = [
   './',
   './index.html',
-  './config.js?v=1',
-  './js/auth.js?v=1',
-  './js/data.js?v=1',
-  './js/bible.js?v=1',
-  './js/bible-tools.js?v=1',
-  './js/app.js?v=1',
+  './config.js?v=2',
+  './js/auth.js?v=2',
+  './js/data.js?v=2',
+  './js/bible.js?v=2',
+  './js/bible-tools.js?v=2',
+  './js/app.js?v=2',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -47,15 +77,82 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys
-        .filter((k) => k !== VERSION && k.indexOf('my-bible-') === 0)
+        .filter((k) => k !== VERSION && k !== DATA_CACHE && k.indexOf('my-bible-') === 0)
         .map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
 
-// 페이지가 새 판에게 바로 넘어가 달라고 요청할 때
+// ── 오프라인 패키지 데이터 일괄 프리캐시 (DATA_CACHE = my-bible-data-v2) ──
+// 화면이 OFFLINE_PRECACHE_DATA 메시지(urls 또는 kind)를 보내면 한꺼번에 받아 DATA_CACHE에 넣는다.
+// 실패한 파일은 한 번 더 시도하고, 진행 상황을 OFFLINE_PRECACHE_PROGRESS / _DONE 으로 돌려준다.
+function precachePass(cache, list, st, onProgress) {
+  let idx = 0;
+  function one() {
+    if (idx >= list.length) return Promise.resolve();
+    const u = list[idx++];
+    return fetch(new Request(u, { cache: 'reload' }))
+      .then((res) => {
+        if (!res || !res.ok) throw new Error('status ' + (res && res.status));
+        const ct = res.headers.get('content-type') || 'application/json; charset=utf-8';
+        return res.arrayBuffer().then((buf) => {
+          st.bytes += buf.byteLength;
+          return cache.put(u, new Response(buf, { status: 200, statusText: 'OK', headers: { 'Content-Type': ct } }));
+        });
+      })
+      .then(() => { st.ok += 1; })
+      .catch(() => { st.failed.push(u); })
+      .then(() => {
+        if (onProgress) onProgress(st.ok, st.total, st.bytes);
+        return one();
+      });
+  }
+  const ws = [];
+  for (let i = 0; i < Math.min(5, list.length); i++) ws.push(one());
+  return Promise.all(ws);
+}
+
+function precacheData(urls, onProgress) {
+  const list = (urls && urls.length) ? urls.slice() : dataUrls('all');
+  const st = { ok: 0, total: list.length, bytes: 0, failed: [] };
+  return caches.open(DATA_CACHE).then((cache) => {
+    return precachePass(cache, list, st, onProgress).then(() => {
+      if (!st.failed.length) return;
+      const retry = st.failed.slice();
+      st.failed = [];
+      return precachePass(cache, retry, st, onProgress);
+    });
+  }).then(() => ({ done: st.ok, total: st.total, bytes: st.bytes, failed: st.failed }));
+}
+
+// 페이지가 새 판에게 바로 넘어가 달라고 요청할 때 · 오프라인 패키지 데이터 프리캐시 요청
 self.addEventListener('message', (e) => {
-  if (e.data === 'SKIP_WAITING') self.skipWaiting();
+  const d = e.data;
+  if (d === 'SKIP_WAITING') { self.skipWaiting(); return; }
+  if (!d || d.type !== 'OFFLINE_PRECACHE_DATA') return;
+  const id = d.id;
+  const port = (e.ports && e.ports[0]) || null;
+  const send = (m) => {
+    const msg = Object.assign({ id: id }, m);
+    try {
+      if (port) port.postMessage(msg);
+      else if (e.source && e.source.postMessage) e.source.postMessage(msg);
+    } catch (err) {}
+  };
+  const urls = (d.urls && d.urls.length) ? d.urls : dataUrls(d.kind || 'all');
+  send({ type: 'OFFLINE_PRECACHE_START', total: urls.length });
+  let last = 0;
+  precacheData(urls, (done, total, bytes) => {
+    const now = Date.now();
+    if (done >= total || now - last > 150) {
+      last = now;
+      send({ type: 'OFFLINE_PRECACHE_PROGRESS', done: done, total: total, bytes: bytes });
+    }
+  }).then((r) => {
+    send({ type: 'OFFLINE_PRECACHE_DONE', done: r.done, total: r.total, failed: r.failed, bytes: r.bytes });
+  }).catch((err) => {
+    send({ type: 'OFFLINE_PRECACHE_ERROR', message: String((err && err.message) || err) });
+  });
 });
 
 function isShell(url) {
@@ -69,6 +166,7 @@ self.addEventListener('fetch', (e) => {
   if (!isShell(url)) return;                       // 구글 API 요청은 손대지 않는다
 
   // 화면(HTML)은 네트워크 우선 — HTTP 캐시도 건너뛰어 새 판 HTML을 바로 받는다
+  // 오프라인이면 껍데기 캐시(주소의 ?src=pwa 같은 검색어는 무시) → index.html → offline.html
   if (req.mode === 'navigate' || (req.headers.get('accept') || '').indexOf('text/html') >= 0) {
     e.respondWith(
       fetch(req.url, { cache: 'no-store', credentials: 'same-origin' })
@@ -77,7 +175,31 @@ self.addEventListener('fetch', (e) => {
           caches.open(VERSION).then((c) => c.put(req, copy)).catch(() => {});
           return res;
         })
-        .catch(() => caches.match(req).then((r) => r || caches.match('./offline.html')))
+        .catch(() => caches.match(req, { ignoreSearch: true })
+          .then((r) => r || caches.match('./index.html'))
+          .then((r) => r || caches.match('./offline.html')))
+    );
+    return;
+  }
+
+  // 오프라인 패키지 데이터(data/) — DATA_CACHE(my-bible-data-v2) 먼저 → 껍데기 캐시 → 네트워크
+  if (url.pathname.indexOf('/data/') >= 0) {
+    e.respondWith(
+      caches.open(DATA_CACHE)
+        .then((c) => c.match(req, { ignoreSearch: true }))
+        .then((hit) => {
+          if (hit) return hit;
+          return caches.match(req, { ignoreSearch: true }).then((hit2) => {
+            if (hit2) return hit2;
+            return fetch(req).then((res) => {
+              if (res && res.status === 200) {
+                const copy = res.clone();
+                caches.open(VERSION).then((c) => c.put(req, copy)).catch(() => {});
+              }
+              return res;
+            });
+          });
+        })
     );
     return;
   }
