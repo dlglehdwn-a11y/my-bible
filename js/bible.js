@@ -40,11 +40,11 @@
   //  krv(개역한글) — 앱에 내장(공개 도메인)
   var VER_ORDER = ['gkj', 'rnksv', 'modern', 'klb', 'kb', 'krv'];
   var VERS = {
-    gkj:    { label: '개역개정',   note: '드라이브 · 최우선', api: 'bibleKrv',    short: '개역개정' },
-    rnksv:  { label: '표준새번역', note: '드라이브 · 비공개', api: 'bibleRnksv',  short: '표준새번역' },
-    modern: { label: '현대어성경', note: '드라이브 · 비공개', api: 'bibleModern', short: '현대어성경' },
-    klb:    { label: '현대인의성경', note: '드라이브 · 비공개', api: 'bibleKlb',    short: '현대인의성경' },
-    kb:     { label: '우리말성경', note: '드라이브 · 비공개', api: 'bibleKb',     short: '우리말성경' },
+    gkj:    { label: '개역개정',   note: '기본 · 자동 저장', api: 'bibleKrv',    short: '개역개정' },
+    rnksv:  { label: '표준새번역', note: '자동 저장', api: 'bibleRnksv',  short: '표준새번역' },
+    modern: { label: '현대어성경', note: '자동 저장', api: 'bibleModern', short: '현대어성경' },
+    klb:    { label: '현대인의성경', note: '자동 저장', api: 'bibleKlb',    short: '현대인의성경' },
+    kb:     { label: '우리말성경', note: '자동 저장', api: 'bibleKb',     short: '우리말성경' },
     krv:    { label: '개역한글',   note: '내장 · 공개 도메인', api: null,          short: '개역한글' }
   };
   function newVerState() { return { state: 'idle', data: null, p: null }; }
@@ -339,26 +339,20 @@
     }
     return null;
   }
-  // ── 드라이브 역본 불러오기 (개역개정·표준새번역·현대어성경·현대인의성경·우리말성경) ──
-  // 구글 토큰이 살아 있거나, 이 기기에 오프라인 패키지(IndexedDB 저장 역본)가 있으면 불러올 수 있다.
+  // ── 성경 5종 불러오기 (개역개정·표준새번역·현대어성경·현대인의성경·우리말성경) ──
+  // v3: 로그인·비밀번호가 없다. 첫 진입 자동 저장(data.js autoInstall)이 이 기기에 받아 두고,
+  //     아직이면 그 자리에서 배포 파일(data/versions/)을 받아 저장한다.
   function canLoadVer() {
-    try {
-      if (S.Auth && S.Auth.valid && S.Auth.valid()) return true;
-      if (S.Offline && S.Offline.isAvailable && S.Offline.isAvailable()) return true;
-    } catch (e) {}
-    return false;
+    return true;
   }
   function isOfflineRead() {
-    try {
-      return !(S.Auth && S.Auth.valid && S.Auth.valid()) && !!(S.Offline && S.Offline.isAvailable && S.Offline.isAvailable());
-    } catch (e) { return false; }
+    return false;
   }
   function tryVer(v) {
     if (v === 'krv') return Promise.resolve();
     var s = B.vs[v]; if (!s) return Promise.resolve();
     if (s.state === 'ok') return Promise.resolve();
     if (s.state === 'loading' && s.p) return s.p;
-    if (!canLoadVer()) { s.state = 'none'; return Promise.resolve(); }
     s.state = 'loading';
     s.p = Promise.resolve().then(function () {
       var fn = S.API && S.API[VERS[v].api];
@@ -368,7 +362,8 @@
       var norm = normalizeGkj(obj);
       s.data = norm;
       s.state = norm ? 'ok' : 'none';
-    }).catch(function () { s.data = null; s.state = 'none'; });
+      s.p = null;
+    }).catch(function () { s.data = null; s.state = 'none'; s.p = null; });
     return s.p;
   }
   function verData(v) { var s = B.vs[v]; return (s && s.state === 'ok') ? s.data : null; }
@@ -513,7 +508,7 @@
     if (B.ver !== 'krv') {
       var st = B.vs[B.ver].state;
       if (st === 'loading') return verLabel(B.ver) + ' 불러오는 중…';
-      if (st === 'idle' && !canLoadVer()) return '로그인 후 드라이브에서 불러옵니다 · 눌러서 역본 선택';
+      if (st === 'idle') return verLabel(B.ver) + ' 불러오는 중…';
       if (st === 'none' && ev !== B.ver) return verLabel(B.ver) + '을 불러오지 못해 ' + verLabel(ev) + '으로 보는 중';
       if (st === 'ok' && isOfflineRead()) return verLabel(B.ver) + ' · 오프라인 저장본';
     }
@@ -553,13 +548,7 @@
     if (v === 'krv') {
       B.ver = 'krv'; LSset('bib.ver', 'krv'); closeVerMenu(); renderAll(); toast('개역한글로 봅니다'); return;
     }
-    if (B.vs[v].state === 'none') {
-      if (canLoadVer()) B.vs[v].state = 'idle';
-      else { toast(VERS[v].label + '은 구글 로그인 후 드라이브에서 불러옵니다'); return; }
-    }
-    if (B.vs[v].state !== 'ok' && !canLoadVer()) {
-      toast(VERS[v].label + '은 구글 로그인 후 드라이브에서 불러옵니다'); return;
-    }
+    if (B.vs[v].state === 'none') B.vs[v].state = 'idle';
     B.ver = v; LSset('bib.ver', v); closeVerMenu(); renderAll();
     if (B.vs[v].state !== 'ok') {
       tryVer(v).then(function () {
@@ -1068,8 +1057,7 @@
     if (vk === 'krv') return r.text != null ? esc(r.text) : '<span class="cmp-miss">(이 절은 개역한글 본문이 없습니다)</span>';
     if (!r.ok) {
       if (r.state === 'loading' || r.state === 'idle') return '<span class="cmp-miss">' + esc(info.label) + '을 불러오는 중…</span>';
-      if (loggedIn) return '<span class="cmp-miss">' + esc(info.label) + ' 본문을 드라이브에서 불러오지 못했습니다.</span>';
-      return '<span class="cmp-miss">' + esc(info.label) + '은 구글 로그인 후 드라이브의 비공개 본문에서 불러옵니다.</span>';
+      return '<span class="cmp-miss">' + esc(info.label) + ' 본문을 불러오지 못했습니다.</span>';
     }
     if (r.text != null) return esc(r.text) + (r.merged ? '<div class="cmp-sub">' + esc(r.merged) + '절로 이어진 본문</div>' : '');
     return '<span class="cmp-miss">(이 절은 ' + esc(info.label) + ' 본문이 없습니다)</span>';
@@ -1741,6 +1729,18 @@
       }
     }, true);
   }
+
+  // 자동 저장이 역본 하나를 마칠 때마다 알려 온다(mybible:version) → 아직 안 불러온 역본이면 바로 불러와 화면을 갱신한다
+  try {
+    window.addEventListener('mybible:version', function (ev) {
+      var k = ev && ev.detail && ev.detail.key;
+      if (!k || k === 'krv' || !B.vs[k]) return;
+      if (B.vs[k].state === 'ok') { if (effVer() === k) renderAll(); return; }
+      tryVer(k).then(function () {
+        if (effVer() === k) renderAll(); else renderVerBar();
+      });
+    });
+  } catch (e) {}
 
   S.Bible = {
     open: open,

@@ -1,54 +1,49 @@
-/* 나의성경 — 자료층 (드라이브 + 오프라인 패키지)
- * 성경 본문(드라이브 비공개 역본 5종)은 로그인한 구글 계정의 드라이브 REST API로 받는다.
- * 저장소(공개 코드)에는 성경 본문도, 파일 ID도, 키도 두지 않는다 — 이름으로 찾아 쓴다.
- * (내장 개역한글·원어 데이터는 ./data/ 의 정적 파일)
+/* 나의성경 — 자료층 (v3: 로그인·비밀번호 없이 첫 진입 자동 저장)
+ * 구글 로그인을 쓰지 않는다. 앱을 열면 함께 배포된 자료를 이 기기에 자동으로 저장한다.
  *
- * v2 오프라인 패키지 — IndexedDB('my-bible-offline-v1')
- *  - [📦 전체 오프라인 저장]을 누르면 드라이브 비공개 역본 5종(개역개정·표준새번역·현대어성경·현대인의성경·우리말성경)의
- *    JSON 본문과 사역서재_설정.json 메타를 IndexedDB 의 versions·meta 스토어에 통째로 저장한다.
- *  - bibleKrv()·bibleModern()·bibleRnksv()·bibleKlb()·bibleKb() 는 IndexedDB 에 저장된 본문이 있으면
- *    네트워크·구글 토큰 없이 즉시 그 본문을 돌려준다.
- *  - 개역한글 66권·원어분해 66권·원어사전(strongs)·문법해설(morph-ko)·사용 구절 색인(strong-verses) 같은
- *    data/ 정적 자료는 sw.js 의 DATA_CACHE('my-bible-data-v2')에 OFFLINE_PRECACHE_DATA 메시지로 일괄
- *    프리캐시한다(precacheData — 서비스 워커가 없으면 CacheStorage 에 직접 저장).
+ *  - IndexedDB('my-bible-offline-v1')
+ *      versions 스토어 — 성경 5종(개역개정·표준새번역·현대어성경·현대인의성경·우리말성경) JSON 본문 텍스트
+ *      meta 스토어     — package 요약(저장일·총 크기·역본별 크기·데이터 수)
+ *  - Cache Storage('my-bible-data-v2') — 내장 개역한글 66권(data/krv)·원어분해 66권(data/orig)·
+ *      원어사전(strongs)·문법해설(morph-ko)·사용 구절 색인(strong-verses) 136개 파일
+ *      (서비스 워커 precacheData() 에 OFFLINE_PRECACHE_DATA 메시지로 일괄 프리캐시)
+ *
+ *  첫 진입 autoInstall():
+ *      ① 개역개정을 가장 먼저 받아 저장한다 → bible.js 가 바로 본문을 띄운다.
+ *      ② 나머지 4종 역본을 차례로 저장한다(도중에 그 역본을 고르면 같은 요청을 합쳐 바로 보여 준다).
+ *      ③ 개역한글 66권 + meta → 원어사전·원어분해 66권 → package 메타 기록.
+ *  이후 재방문·오프라인에서는 IndexedDB 와 Cache Storage 만으로 6종 역본·원어사전이 전부 동작한다.
  */
 (function () {
   'use strict';
   var S = (window.SEOJAE = window.SEOJAE || {});
-  var CONF = window.SEOJAE_CONF;
-  var API_ROOT = 'https://www.googleapis.com/drive/v3';
-  var ID_KEY = 'seojae.ids';
+  var CONF = window.MY_BIBLE_CONF || {};
 
-  var ids = LSget(ID_KEY) || {};
-  var inflight = {};                  // 같은 파일 동시 요청 합치기
+  var OFF_DB = 'my-bible-offline-v1';
+  var OFF_V = 'versions';          // key(gkj·rnksv·modern·klb·kb) → { key, name, text, bytes, savedAt }
+  var OFF_M = 'meta';              // key('package') → { key, savedAt, totalBytes, versions, data }
+  var OFF_CACHE = 'my-bible-data-v2';
+  var OFF_STEPS = 7;
+
+  var VERSIONS = (CONF.VERSIONS && CONF.VERSIONS.length) ? CONF.VERSIONS.slice() : [
+    { key: 'gkj',    label: '개역개정',     file: 'gkj.json' },
+    { key: 'rnksv',  label: '표준새번역',   file: 'rnksv.json' },
+    { key: 'modern', label: '현대어성경',   file: 'modern.json' },
+    { key: 'klb',    label: '현대인의성경', file: 'klb.json' },
+    { key: 'kb',     label: '우리말성경',   file: 'kb.json' }
+  ];
+  var VER_BY_KEY = {};
+  VERSIONS.forEach(function (v) { v.url = './data/versions/' + v.file; VER_BY_KEY[v.key] = v; });
+
+  var offAvail = false;            // 이 기기에 저장된 역본이 하나라도 있는가(동기 확인용)
+  var offMem = {};                 // key → 파싱한 역본 객체(메모리 캐시)
+  var inflight = {};               // key → 같은 역본 요청 합치기
+  var offDbP = null;
 
   function LSget(k) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
   function LSset(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 
-  function authError(cause) {
-    var e = new Error('구글 로그인이 만료됐어요');
-    e.code = 'AUTH';
-    if (cause) e.cause = cause;
-    return e;
-  }
-
-  // ══════════ 오프라인 패키지 — IndexedDB('my-bible-offline-v1') ══════════
-  var OFF_DB = 'my-bible-offline-v1';
-  var OFF_V = 'versions';          // key(gkj·rnksv·modern·klb·kb) → { key, name, text, bytes, savedAt }
-  var OFF_M = 'meta';              // key('settings'·'package') → { key, name, text/…, bytes, savedAt }
-  var OFF_CACHE = 'my-bible-data-v2';
-  var OFF_STEPS = 7;
-  var OFF_VER = [
-    { key: 'gkj',    idKey: 'bibleKrvId',    file: CONF.FILES.bibleKrv,    label: '개역개정' },
-    { key: 'rnksv',  idKey: 'bibleRnksvId',  file: CONF.FILES.bibleRnksv,  label: '표준새번역' },
-    { key: 'modern', idKey: 'bibleModernId', file: CONF.FILES.bibleModern, label: '현대어성경' },
-    { key: 'klb',    idKey: 'bibleKlbId',    file: CONF.FILES.bibleKlb,    label: '현대인의성경' },
-    { key: 'kb',     idKey: 'bibleKbId',     file: CONF.FILES.bibleKb,     label: '우리말성경' }
-  ];
-  var offAvail = false;            // 이 기기에 저장된 역본이 하나라도 있는가(동기 확인용)
-  var offMem = {};                 // key → 파싱한 역본 객체(메모리 캐시)
-  var offDbP = null;
-
+  // ══════════ IndexedDB('my-bible-offline-v1') ══════════
   function offDB() {
     if (offDbP) return offDbP;
     offDbP = new Promise(function (res, rej) {
@@ -82,9 +77,6 @@
   function offDel(store, key) { return offTx(store, 'readwrite', function (s) { return s.delete(key); }).then(function () { return true; }); }
   function offKeys(store) { return offTx(store, 'readonly', function (s) { return s.getAllKeys(); }).then(function (k) { return k || []; }); }
   function offClearStore(store) { return offTx(store, 'readwrite', function (s) { return s.clear(); }).then(function () { return true; }); }
-  function offGetText(store, key) {
-    return offGet(store, key).then(function (rec) { return rec && rec.text ? rec.text : null; }).catch(function () { return null; });
-  }
 
   function byteLen(s) { try { return new Blob([s]).size; } catch (e) { return (s || '').length * 3; } }
 
@@ -96,12 +88,21 @@
     return n + ' B';
   }
 
-  /** IndexedDB에 저장된 역본(파싱한 객체) — 없으면 null. 네트워크·토큰을 보지 않는다. */
+  function validVersion(obj) {
+    return !!(obj && typeof obj === 'object' && obj.books && typeof obj.books === 'object' && Object.keys(obj.books).length >= 60);
+  }
+
+  /** IndexedDB에 저장된 역본(파싱한 객체) — 없거나 깨졌으면 null. 네트워크를 보지 않는다. */
   function offGetVersion(key) {
     if (offMem[key]) return Promise.resolve(offMem[key]);
     return offGet(OFF_V, key).then(function (rec) {
       if (!rec || !rec.text) return null;
-      try { var obj = JSON.parse(rec.text); offMem[key] = obj; return obj; } catch (e) { return null; }
+      try {
+        var obj = JSON.parse(rec.text);
+        if (!validVersion(obj)) return null;
+        offMem[key] = obj; offAvail = true;
+        return obj;
+      } catch (e) { return null; }
     }).catch(function () { return null; });
   }
 
@@ -109,7 +110,8 @@
   function offInfo() {
     return Promise.all([offGet(OFF_M, 'package'), offKeys(OFF_V)]).then(function (a) {
       var pkg = a[0], keys = a[1] || [];
-      var complete = !!(pkg && pkg.key === 'package' && keys.length >= OFF_VER.length);
+      var complete = !!(pkg && pkg.key === 'package' && keys.length >= VERSIONS.length);
+      if (keys.length) offAvail = true;
       return {
         complete: complete,
         savedAt: pkg ? (pkg.savedAt || 0) : 0,
@@ -122,7 +124,6 @@
     });
   }
 
-  /** 완료된 오프라인 패키지가 있는가 — 확인하며 '이 기기에 저장된 역본 있음' 플래그(offAvail)를 갱신한다 */
   function offHasPack() {
     return offInfo().then(function (i) { offAvail = i.count > 0; return i.complete; });
   }
@@ -206,79 +207,144 @@
     });
   }
 
-  /** 전체 오프라인 저장 — 7단계: ①~⑤ 드라이브 역본 5종 → ⑥ 개역한글 66권 → ⑦ 원어사전·원어분해 66권 */
-  function offSaveAll(onProgress) {
-    function prog(o) { if (onProgress) { try { onProgress(o); } catch (e) {} } }
-    var st = { totalBytes: 0, versions: {}, data: { done: 0, total: 0, bytes: 0 } };
+  // ══════════ 성경 5종 — 로컬 우선(IndexedDB → 배포 파일 → 저장) ══════════
+  function fireVersionReady(key, bytes) {
+    try { window.dispatchEvent(new CustomEvent('mybible:version', { detail: { key: key, bytes: bytes || 0 } })); } catch (e) {}
+  }
 
-    function saveSettings() {
-      return getText(CONF.FILES.settings).then(function (t) {
-        return offPut(OFF_M, { key: 'settings', name: CONF.FILES.settings, text: t, bytes: byteLen(t), savedAt: Date.now() })
-          .then(function () { settingsP = null; });
-      }).catch(function (e) {
-        settingsP = null;
-        if (e && (e.code === 'AUTH' || e.code === 'ACCOUNT')) throw e;   // 설정 파일이 없어도 이름으로 찾아 저장한다
-      });
-    }
-
-    function saveVer(i) {
-      if (i >= OFF_VER.length) return Promise.resolve();
-      var v = OFF_VER[i];
-      prog({ step: i + 1, total: OFF_STEPS, label: v.label, phase: 'start' });
-      return bibleFileText(v.idKey, v.file).then(function (text) {
-        var rec = { key: v.key, name: v.file, text: text, bytes: byteLen(text), savedAt: Date.now() };
+  /** 역본 하나를 이 기기에 준비한다 — IndexedDB 에 있으면 즉시, 없으면 배포 파일(data/versions/)을 받아 저장. */
+  function ensureVersion(key) {
+    if (offMem[key]) return Promise.resolve(offMem[key]);
+    if (inflight[key]) return inflight[key];
+    var v = VER_BY_KEY[key];
+    if (!v) return Promise.reject(new Error('알 수 없는 역본: ' + key));
+    inflight[key] = offGetVersion(key).then(function (obj) {
+      if (obj) return obj;
+      return fetch(v.url).then(function (r) {
+        if (!r.ok) throw new Error(v.label + ' 자료를 받지 못했습니다 (' + r.status + ')');
+        return r.text();
+      }).then(function (text) {
+        var parsed;
+        try { parsed = JSON.parse(text); } catch (e) { throw new Error(v.label + ' 자료 형식이 올바르지 않습니다'); }
+        if (!validVersion(parsed)) throw new Error(v.label + ' 자료가 온전하지 않습니다');
+        var rec = { key: key, name: v.label, text: text, bytes: byteLen(text), savedAt: Date.now() };
         return offPut(OFF_V, rec).then(function () {
-          st.totalBytes += rec.bytes;
-          st.versions[v.key] = { bytes: rec.bytes, savedAt: rec.savedAt, label: v.label, name: v.file };
-          try { delete offMem[v.key]; } catch (e) {}
-          prog({ step: i + 1, total: OFF_STEPS, label: v.label, phase: 'done', bytes: rec.bytes });
-          return saveVer(i + 1);
+          offMem[key] = parsed; offAvail = true;
+          fireVersionReady(key, rec.bytes);
+          return parsed;
         });
       });
-    }
+    }).then(function (obj) { delete inflight[key]; return obj; }, function (err) { delete inflight[key]; throw err; });
+    return inflight[key];
+  }
 
-    function saveData() {
-      return fetchBookIds().then(function (bookIds) {
-        var krvUrls = bookIds.map(function (id) { return './data/krv/' + id + '.json'; }).concat(['./data/meta.json']);
-        var origUrls = bookIds.map(function (id) { return './data/orig/' + id + '.json'; })
-          .concat(['./data/strongs.json', './data/morph-ko.json', './data/strong-verses.json']);
-        prog({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'start' });
-        return precacheViaSW(krvUrls, function (done, total) {
-          prog({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'files', done: done, totalFiles: total });
+  function missingUrls(urls) {
+    if (!window.caches) return Promise.resolve(urls.slice());
+    return caches.open(OFF_CACHE).then(function (cache) {
+      return Promise.all(urls.map(function (u) {
+        return cache.match(u, { ignoreSearch: true }).then(function (hit) { return hit ? null : u; });
+      }));
+    }).then(function (arr) { return arr.filter(Boolean); }).catch(function () { return urls.slice(); });
+  }
+
+  /** 내장 개역한글 66권 + 원어사전·원어분해 66권을 DATA_CACHE 에 저장 */
+  function saveStaticData(st, emit) {
+    return fetchBookIds().then(function (bookIds) {
+      var krvUrls = bookIds.map(function (id) { return './data/krv/' + id + '.json'; }).concat(['./data/meta.json']);
+      var origUrls = bookIds.map(function (id) { return './data/orig/' + id + '.json'; })
+        .concat(['./data/strongs.json', './data/morph-ko.json', './data/strong-verses.json']);
+      return missingUrls(krvUrls).then(function (need) {
+        if (!need.length) {
+          st.data.done += krvUrls.length; st.data.total += krvUrls.length;
+          emit({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'done', done: krvUrls.length, totalFiles: krvUrls.length });
+          return null;
+        }
+        emit({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'start' });
+        return precacheViaSW(need, function (done, total) {
+          emit({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'files', done: done, totalFiles: total });
         }).then(function (r) {
           if (r.failed && r.failed.length) throw new Error('개역한글 파일 ' + r.failed.length + '개를 받지 못했습니다');
           st.data.done += r.done; st.data.total += r.total; st.data.bytes += r.bytes || 0;
-          prog({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'done', done: r.done, totalFiles: r.total });
-          prog({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'start' });
-          return precacheViaSW(origUrls, function (done, total) {
-            prog({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'files', done: done, totalFiles: total });
+          emit({ step: 6, total: OFF_STEPS, label: '개역한글', phase: 'done', done: r.done, totalFiles: r.total });
+        });
+      }).then(function () {
+        return missingUrls(origUrls).then(function (need) {
+          if (!need.length) {
+            st.data.done += origUrls.length; st.data.total += origUrls.length;
+            emit({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'done', done: origUrls.length, totalFiles: origUrls.length });
+            return null;
+          }
+          emit({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'start' });
+          return precacheViaSW(need, function (done, total) {
+            emit({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'files', done: done, totalFiles: total });
+          }).then(function (r) {
+            if (r.failed && r.failed.length) throw new Error('원어 자료 ' + r.failed.length + '개를 받지 못했습니다');
+            st.data.done += r.done; st.data.total += r.total; st.data.bytes += r.bytes || 0;
+            emit({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'done', done: r.done, totalFiles: r.total });
           });
-        }).then(function (r) {
-          if (r.failed && r.failed.length) throw new Error('원어 자료 ' + r.failed.length + '개를 받지 못했습니다');
-          st.data.done += r.done; st.data.total += r.total; st.data.bytes += r.bytes || 0;
-          prog({ step: 7, total: OFF_STEPS, label: '원어사전 · 원어분해', phase: 'done', done: r.done, totalFiles: r.total });
         });
       });
-    }
-
-    return ensureToken()
-      .then(function () { return offDel(OFF_M, 'package'); })      // 저장 시작 — 예전 '저장 완료' 표시를 먼저 지운다
-      .then(saveSettings)
-      .then(function () { return saveVer(0); })
-      .then(saveData)
-      .then(function () {
-        var pkg = { key: 'package', savedAt: Date.now(), totalBytes: st.totalBytes + st.data.bytes, versions: st.versions, data: st.data };
-        return offPut(OFF_M, pkg).then(function () {
-          offAvail = true;
-          return offInfo().then(function (info) { info.pkg = pkg; return info; });
-        });
-      });
+    });
   }
 
-  /** 오프라인 저장 비우기 — IndexedDB(versions·meta)와 DATA_CACHE(my-bible-data-v2)를 지운다 */
+  // ══════════ 첫 진입 자동 설치 ══════════
+  var installP = null;
+  var progCb = null;
+  function emitProgress(p) { if (progCb) { try { progCb(p); } catch (e) {} } }
+
+  /** 성경 5종 + 개역한글 66권 + 원어사전 전체를 이 기기에 저장한다. 이미 저장돼 있으면 즉시 끝난다. */
+  function autoInstall(onProgress) {
+    if (onProgress) progCb = onProgress;
+    if (installP) return installP;
+    installP = (function () {
+      var st = { totalBytes: 0, versions: {}, data: { done: 0, total: 0, bytes: 0 } };
+      return offInfo().then(function (info) {
+        if (info.complete) return info;                     // 이미 전부 저장됨 — 네트워크를 보지 않는다
+        return offDel(OFF_M, 'package').then(function () {
+          var chain = Promise.resolve();
+          VERSIONS.forEach(function (v, i) {
+            chain = chain.then(function () {
+              return offGetVersion(v.key).then(function (obj) {
+                if (obj) {                                          // 이미 저장된 역본은 건너뛴다(중단 후 재개)
+                  return offGet(OFF_V, v.key).then(function (rec) {
+                    var b = (rec && rec.bytes) || 0;
+                    st.totalBytes += b;
+                    st.versions[v.key] = { bytes: b, savedAt: (rec && rec.savedAt) || Date.now(), label: v.label };
+                    emitProgress({ step: i + 1, total: OFF_STEPS, label: v.label, phase: 'done', bytes: b });
+                  });
+                }
+                emitProgress({ step: i + 1, total: OFF_STEPS, label: v.label, phase: 'start' });
+                return ensureVersion(v.key).then(function () {
+                  delete offMem[v.key];                             // 파싱 객체는 필요할 때 다시 읽는다(메모리 절약)
+                  return offGet(OFF_V, v.key).then(function (rec) {
+                    var b = (rec && rec.bytes) || 0;
+                    st.totalBytes += b;
+                    st.versions[v.key] = { bytes: b, savedAt: (rec && rec.savedAt) || Date.now(), label: v.label };
+                    emitProgress({ step: i + 1, total: OFF_STEPS, label: v.label, phase: 'done', bytes: b });
+                  });
+                });
+              });
+            });
+          });
+          return chain;
+        }).then(function () { return saveStaticData(st, emitProgress); })
+          .then(function () {
+            var pkg = { key: 'package', savedAt: Date.now(), totalBytes: st.totalBytes + st.data.bytes, versions: st.versions, data: st.data };
+            return offPut(OFF_M, pkg).then(function () {
+              offAvail = true;
+              return offInfo().then(function (out) { out.pkg = pkg; return out; });
+            });
+          });
+      });
+    })();
+    installP.catch(function () { installP = null; });       // 실패하면 다음에 다시 시도할 수 있게
+    return installP;
+  }
+
+  /** 저장 비우기 — IndexedDB(versions·meta)와 DATA_CACHE(my-bible-data-v2)를 지운다 */
   function offClear() {
     return Promise.all([offClearStore(OFF_V).catch(function () {}), offClearStore(OFF_M).catch(function () {})]).then(function () {
-      offMem = {}; offAvail = false;
+      offMem = {}; offAvail = false; installP = null;
       if (window.caches && caches.delete) {
         return caches.delete(OFF_CACHE).catch(function () { return false; });
       }
@@ -286,144 +352,12 @@
     }).then(function () { return true; });
   }
 
-  // 요청 전에 쓸 토큰 확보 — 만료됐으면 무음 갱신(requestAccessToken({prompt:''}))을 1회 시도한다
-  function ensureToken() {
-    var t = '';
-    try { t = S.Auth.token(); } catch (e) { t = ''; }
-    if (t) return Promise.resolve(t);
-    return S.Auth.refresh().catch(function (e) {
-      if (e && (e.code === 'AUTH' || e.code === 'ACCOUNT')) throw e;
-      throw authError(e);
-    });
-  }
-
-  // Authorization 를 붙여 fetch 하고, 401 이면 무음 갱신을 강제로 한 번 더 받아 같은 요청을 그대로 재시도한다.
-  function authedFetch(url, opts, forced) {
-    opts = opts || {};
-    return ensureToken().then(function (t) {
-      var o = {}, h = {};
-      for (var k in opts) o[k] = opts[k];
-      for (var hk in (opts.headers || {})) h[hk] = opts.headers[hk];
-      h.Authorization = 'Bearer ' + t;
-      o.headers = h;
-      return fetch(url, o);
-    }).then(function (r) {
-      if (r.status !== 401) return r;
-      try { if (r.body && r.body.cancel) r.body.cancel(); } catch (e) {}
-      if (forced) throw authError('401');
-      return S.Auth.refresh(true).catch(function (e) {
-        if (e && (e.code === 'AUTH' || e.code === 'ACCOUNT')) throw e;
-        throw authError(e);
-      }).then(function () {
-        return authedFetch(url, opts, true);
-      });
-    });
-  }
-
-  function drive(path, params) {
-    var qs = params ? ('?' + new URLSearchParams(params).toString()) : '';
-    return authedFetch(API_ROOT + path + qs).then(function (r) {
-      if (!r.ok) {
-        return r.text().then(function (t) {
-          var msg = '드라이브 응답 ' + r.status;
-          try { var j = JSON.parse(t); if (j.error && j.error.message) msg += ' — ' + j.error.message; } catch (e) {}
-          throw new Error(msg);
-        });
-      }
-      return r;
-    });
-  }
-
-  function findId(name, force) {
-    var hit = ids[name];
-    if (hit && !force) return Promise.resolve(hit);
-    var q = "name = '" + String(name).replace(/'/g, "\\'") + "' and trashed = false";
-    return drive('/files', {
-      q: q, fields: 'files(id,name,modifiedTime,size)', orderBy: 'modifiedTime desc', pageSize: 10,
-      supportsAllDrives: true, includeItemsFromAllDrives: true
-    }).then(function (r) { return r.json(); }).then(function (j) {
-      var f = (j.files || [])[0];
-      if (!f) throw new Error('드라이브에서 「' + name + '」 파일을 찾지 못했습니다');
-      ids[name] = f.id; LSset(ID_KEY, ids);
-      return f.id;
-    });
-  }
-
-  function getText(name, force) {
-    var key = 'file:' + name;
-    if (inflight[key]) return inflight[key];
-    inflight[key] = findId(name, force).then(function (id) {
-      return drive('/files/' + encodeURIComponent(id), { alt: 'media', supportsAllDrives: true });
-    }).then(function (r) { return r.text(); }).then(function (t) {
-      delete inflight[key];
-      return t;
-    }).catch(function (e) {
-      delete inflight[key];
-      // 저장해 둔 ID가 낡았으면 이름으로 다시 찾아 한 번 더
-      if (/ 404 /.test(' ' + e.message + ' ') || /404/.test(e.message)) {
-        delete ids[name]; LSset(ID_KEY, ids);
-        return findId(name, true).then(function (id) {
-          return drive('/files/' + encodeURIComponent(id), { alt: 'media', supportsAllDrives: true });
-        }).then(function (r) { return r.text(); });
-      }
-      throw e;
-    });
-    return inflight[key];
-  }
-
-  /** 앱 설정(역본 파일 ID) — 오프라인 패키지에 저장해 둔 사역서재_설정.json(IndexedDB meta)을 먼저 보고,
-   *  없으면 동주 님 드라이브의 비공개 파일에서 읽는다(한 번 읽고 기억) */
-  var settingsP = null;
-  function appSettings() {
-    if (settingsP) return settingsP;
-    settingsP = offGetText(OFF_M, 'settings').then(function (cached) {
-      if (cached) { try { var o = JSON.parse(cached); if (o && typeof o === 'object') return o; } catch (e) {} }
-      return null;
-    }).then(function (cached) {
-      if (cached) return cached;
-      return getText(CONF.FILES.settings).then(function (t) { return JSON.parse(t) || {}; });
-    }).catch(function (e) {
-      settingsP = null;
-      if (e && (e.code === 'AUTH' || e.code === 'ACCOUNT')) throw e;
-      return {};
-    });
-    return settingsP;
-  }
-
-  /** 드라이브 비공개 성경(개역개정·표준새번역·현대어성경·현대인의성경·우리말성경) 본문 텍스트 — 사역서재_찾기/웹앱/ 폴더.
-   *  설정 파일(사역서재_설정.json)의 ID(예: bibleKrvId·bibleModernId·bibleRnksvId)가 있으면 그 ID로 바로 받고,
-   *  없거나 낡았으면 이름(개역개정.json…)으로 찾는다. 본문은 저장소에 절대 넣지 않는다. */
-  function bibleFileText(settingsIdKey, fileName) {
-    function byId(id) {
-      return drive('/files/' + encodeURIComponent(id), { alt: 'media', supportsAllDrives: true })
-        .then(function (r) { return r.text(); });
-    }
-    return appSettings().then(function (st) {
-      if (st && st[settingsIdKey]) {
-        return byId(st[settingsIdKey]).catch(function (e) {
-          if (e && (e.code === 'AUTH' || e.code === 'ACCOUNT')) throw e;
-          delete ids[fileName]; LSset(ID_KEY, ids);
-          return getText(fileName, true);
-        });
-      }
-      return getText(fileName);
-    });
-  }
-  function bibleFile(settingsIdKey, fileName) {
-    return bibleFileText(settingsIdKey, fileName).then(function (t) { return JSON.parse(t); });
-  }
-  // IndexedDB에 저장된 오프라인 본문이 있으면 네트워크·구글 토큰 없이 즉시 반환한다
-  function bibleOfflineFirst(key, settingsIdKey, fileName) {
-    return offGetVersion(key).then(function (obj) {
-      if (obj) return obj;
-      return bibleFile(settingsIdKey, fileName);
-    });
-  }
-  function bibleKrv() { return bibleOfflineFirst('gkj', 'bibleKrvId', CONF.FILES.bibleKrv); }
-  function bibleModern() { return bibleOfflineFirst('modern', 'bibleModernId', CONF.FILES.bibleModern); }
-  function bibleRnksv() { return bibleOfflineFirst('rnksv', 'bibleRnksvId', CONF.FILES.bibleRnksv); }
-  function bibleKlb() { return bibleOfflineFirst('klb', 'bibleKlbId', CONF.FILES.bibleKlb); }
-  function bibleKb() { return bibleOfflineFirst('kb', 'bibleKbId', CONF.FILES.bibleKb); }
+  // 성경 5종 API — 모두 로컬 우선(IndexedDB → 배포 파일)
+  function bibleKrv() { return ensureVersion('gkj'); }
+  function bibleModern() { return ensureVersion('modern'); }
+  function bibleRnksv() { return ensureVersion('rnksv'); }
+  function bibleKlb() { return ensureVersion('klb'); }
+  function bibleKb() { return ensureVersion('kb'); }
 
   // ── UI가 부르는 함수들 ─────────────────────────────────────
   var API = {
@@ -436,17 +370,18 @@
 
   S.API = API;
   S.Data = {
-    appSettings: appSettings, findId: findId, getText: getText,
     bibleKrv: bibleKrv, bibleModern: bibleModern, bibleRnksv: bibleRnksv,
     bibleKlb: bibleKlb, bibleKb: bibleKb
   };
   S.Offline = {
-    DB_NAME: OFF_DB, DATA_CACHE: OFF_CACHE, STEPS: OFF_STEPS,
+    DB_NAME: OFF_DB, DATA_CACHE: OFF_CACHE, STEPS: OFF_STEPS, VERSIONS: VERSIONS,
     hasPack: offHasPack,
     isAvailable: function () { return offAvail; },
     info: offInfo,
     getVersion: offGetVersion,
-    saveAll: offSaveAll,
+    ensureVersion: ensureVersion,
+    autoInstall: autoInstall,
+    saveAll: autoInstall,
     clear: offClear,
     precacheData: precacheViaSW,
     formatBytes: fmtBytes

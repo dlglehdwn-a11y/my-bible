@@ -113,17 +113,6 @@
     overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .toc-hd button{flex:none;border:1px solid var(--line);background:var(--card2);color:var(--ink);border-radius:8px;
     padding:5px 10px;font-size:13px;font-weight:700}
-  /* ── 로그인 만료 안내(v12) ── */
-  .auth-exp{grid-column:1/-1;display:flex;flex-direction:column;align-items:center;justify-content:center;
-    text-align:center;gap:6px;padding:34px 18px;max-width:420px;margin:0 auto}
-  .auth-exp .auth-ic{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;font-size:22px;
-    background:color-mix(in srgb,var(--seal) 10%,var(--card));border:1px solid color-mix(in srgb,var(--seal) 30%,var(--line))}
-  .auth-exp b{font-size:16.5px;letter-spacing:-.3px;color:var(--ink)}
-  .auth-exp p{margin:0;font-size:13px;line-height:1.65;color:var(--ink2)}
-  .auth-exp .auth-btn{margin-top:12px;padding:12px 24px;border-radius:12px;background:var(--seal);color:#fff6ea;
-    font-size:14px;font-weight:700;box-shadow:0 8px 20px -10px rgba(140,45,30,.8)}
-  .auth-exp .auth-btn:disabled{opacity:.7}
-  .auth-exp .auth-sub{font-size:11.5px;color:var(--seal)}
 
   .lbl{font-size:11.5px;font-weight:700;color:var(--ink2);letter-spacing:.2px;margin:0 0 6px}
   .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,10px);z-index:200;background:var(--ink);color:var(--paper);
@@ -132,15 +121,17 @@
   .skel{height:86px;border-radius:13px;background:linear-gradient(90deg,var(--card2),var(--card),var(--card2));
     background-size:200% 100%;animation:sk 1.2s infinite}
   @keyframes sk{to{background-position:-200% 0}}
-  /* ── 로그인 문 ── */
-  .gate{position:fixed;inset:0;z-index:400;background:var(--paper);display:grid;place-items:center;padding:24px}
-  .gate-box{max-width:330px;text-align:center}
-  .gate-box h2{margin:0 0 10px;font-family:Hahmlet,"Nanum Myeongjo",serif;font-size:21px;letter-spacing:-.5px}
-  .gate-box p{margin:0 0 18px;font-size:13.5px;line-height:1.7;color:var(--ink2);white-space:pre-line}
-  .gate-btn{width:100%;padding:14px;border-radius:12px;background:var(--seal);color:#fff6ea;font-size:15px;font-weight:700;
-    box-shadow:0 8px 20px -10px rgba(140,45,30,.8)}
-  .gate-btn:disabled{opacity:.7}
-  .gate-fine{margin:14px 0 0 !important;font-size:11.5px !important;color:var(--ink3) !important}
+    /* ── v3 첫 진입 자동 저장 — 상단 얇은 진행 표시 ── */
+  .auto-strip{margin:0 0 10px;padding:9px 12px 10px;border-radius:12px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
+  .auto-bar{height:6px;border-radius:5px;background:var(--line);overflow:hidden}
+  .auto-bar-fill{height:100%;width:0;border-radius:5px;background:linear-gradient(90deg,var(--seal),var(--gold));transition:width .18s}
+  .auto-line{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:11.5px;color:var(--ink2);line-height:1.4}
+  .auto-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;word-break:keep-all}
+  .auto-p{flex:none;font-size:12.5px;font-weight:800;color:var(--seal);font-variant-numeric:tabular-nums}
+  .auto-strip.done .auto-bar-fill{background:var(--gold)}
+  .auto-strip.done .auto-p{color:var(--gold)}
+  .auto-strip.fail .auto-bar-fill{background:var(--seal)}
+  .auto-strip.fail .auto-p{display:none}
   .set-body{padding:14px;overflow-y:auto}
   .set-line{margin:0 0 8px;font-size:13px;color:var(--ink2);word-break:break-all}
   .set-note{margin:8px 0 0;font-size:11.5px;line-height:1.6;color:var(--ink3)}
@@ -574,19 +565,7 @@
   .toTop svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
   @media(max-width:430px){ .plaque h1{font-size:18px} }
 
-  /* ══════ v2 오프라인 패키지 · 오프라인 모드 ══════ */
-  .off-banner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;
-    background:color-mix(in srgb,var(--gold) 14%,var(--card));border:1px solid color-mix(in srgb,var(--gold) 40%,var(--line));font-size:12px;line-height:1.45;color:var(--ink2)}
-  .off-banner .off-dot{flex:none;width:8px;height:8px;border-radius:50%;background:var(--gold)}
-  .off-banner b{flex:none;color:var(--ink);font-size:12.5px;letter-spacing:-.2px}
-  .off-banner .off-txt{min-width:0;flex:1}
-  .off-banner .off-conn{flex:none;padding:6px 10px;border-radius:8px;border:1px solid color-mix(in srgb,var(--seal) 45%,var(--line));
-    background:var(--card);color:var(--seal);font-size:11.5px;font-weight:700}
-  .off-hint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 8px;padding:9px 12px;border-radius:12px;
-    background:var(--card2);border:1px solid var(--line);font-size:12px;line-height:1.5;color:var(--ink2)}
-  .off-hint .oh-txt{min-width:0;flex:1}
-  .off-hint button{flex:none;padding:6px 10px;border-radius:8px;border:1px solid var(--line);background:var(--card);font-size:11.5px;font-weight:700;color:var(--ink)}
-  .off-hint .oh-go{background:var(--seal);color:#fff6ea;border-color:transparent}
+  /* ══════ 자동 저장 카드 (설정) ══════ */
   .off-card{padding:11px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
   .off-stat{margin:0;font-size:13px;font-weight:700;color:var(--ink);line-height:1.5;word-break:keep-all}
   .off-stat.done{color:var(--gold)}
@@ -597,7 +576,6 @@
   .off-card .set-btn{margin-top:9px}
   .off-card .set-btn:disabled{opacity:.65}
   .off-card #offClear{color:var(--seal)}
-  .off-mode-line{margin:-2px 0 8px;font-size:12px;font-weight:700;color:var(--gold)}
   .off-desc{margin:8px 0 0;font-size:11.5px;line-height:1.55;color:var(--ink3);word-break:keep-all}
 
 </style>
@@ -608,7 +586,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=Noto+Serif+KR:wght@400;600&family=Noto+Serif:ital,wght@0,400;0,600;1,400&family=Noto+Serif+Hebrew:wght@400;600&display=swap">
 <div class="wrap">
   <header class="plaque">
-    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=2" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=3" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
     <div style="min-width:0;flex:1">
       <h1>나의성경</h1>
       <p class="sub" id="hdSub">성경 6종 역본 · 원어사전</p>
@@ -617,19 +595,17 @@
     <button class="theme" id="themeBtn" aria-label="밝기 바꾸기">◐</button>
   </header>
 
+  <!-- v3 첫 진입 자동 저장 — 상단 얇은 진행 표시 (저장이 끝나면 잠시 후 사라진다) -->
+  <div class="auto-strip" id="autoStrip" hidden role="status" aria-live="polite">
+    <div class="auto-bar"><div class="auto-bar-fill" id="autoBarFill"></div></div>
+    <div class="auto-line">
+      <span class="auto-t" id="autoText">성경 6종·원어사전을 이 기기에 자동 저장 중…</span>
+      <b class="auto-p" id="autoPct">0%</b>
+    </div>
+  </div>
+
   <!-- ══ 성경·원어 (나의성경 본 화면) ══ -->
   <section class="pane" id="pane-bible">
-    <!-- v2 오프라인 모드 상태 표시 · 구글 계정 연결 -->
-    <div class="off-banner" id="offBanner" hidden>
-      <span class="off-dot"></span><b>오프라인 모드</b><span class="off-txt">기기에 저장된 성경으로 보는 중</span>
-      <button type="button" class="off-conn" id="offConnect2">구글 계정 연결</button>
-    </div>
-    <!-- v2 1회 안내 — 오프라인 패키지 저장 전 -->
-    <div class="off-hint" id="offHint" hidden>
-      <span class="oh-txt">📦 오프라인 패키지를 저장해 두면 인터넷 없이도 6종 역본·원어사전을 볼 수 있어요.</span>
-      <button type="button" class="oh-go" id="offHintGo">저장하기</button>
-      <button type="button" id="offHintX" aria-label="안내 닫기">✕</button>
-    </div>
     <div class="bib-bar">
       <button class="bib-pick" id="bibPick" title="성경 목차 검색">
         <span class="ic">📖</span>
@@ -650,11 +626,11 @@
     <!-- ══ 역본 선택 메뉴 (v21) ══ -->
     <div class="bib-vmenu" id="bibVerMenu" hidden role="menu" aria-label="역본 선택">
       <div class="vm-hd"><b>역본 선택</b><button id="bibVerMenuClose" aria-label="닫기">✕</button></div>
-      <button class="vopt" data-v="gkj" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">개역개정</span><span class="sub">드라이브 · 최우선</span></button>
-      <button class="vopt" data-v="rnksv" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">표준새번역</span><span class="sub">드라이브 · 비공개</span></button>
-      <button class="vopt" data-v="modern" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">현대어성경</span><span class="sub">드라이브 · 비공개</span></button>
-      <button class="vopt" data-v="klb" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">현대인의성경</span><span class="sub">드라이브 · 비공개</span></button>
-      <button class="vopt" data-v="kb" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">우리말성경</span><span class="sub">드라이브 · 비공개</span></button>
+      <button class="vopt" data-v="gkj" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">개역개정</span><span class="sub">기본 · 자동 저장</span></button>
+      <button class="vopt" data-v="rnksv" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">표준새번역</span><span class="sub">자동 저장</span></button>
+      <button class="vopt" data-v="modern" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">현대어성경</span><span class="sub">자동 저장</span></button>
+      <button class="vopt" data-v="klb" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">현대인의성경</span><span class="sub">자동 저장</span></button>
+      <button class="vopt" data-v="kb" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">우리말성경</span><span class="sub">자동 저장</span></button>
       <button class="vopt" data-v="krv" role="menuitemradio" aria-checked="false"><span class="chk">✓</span><span class="lb">개역한글</span><span class="sub">내장 · 공개 도메인</span></button>
     </div>
     <div class="bm-panel" id="bibBmPanel" hidden></div>
@@ -855,18 +831,6 @@
   <div class="occ-body" id="occBody"></div>
 </div>
 
-<!-- ══ 로그인 문 ══ -->
-<div class="gate" id="gate" hidden>
-  <div class="gate-box">
-    <div class="seal" style="margin:0 auto 14px;width:64px;height:64px;padding:0;overflow:hidden;border-radius:14px"><img src="./icons/icon-192.png?v=2" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
-    <h2>나의성경</h2>
-    <p id="gateMsg">동주 님 구글 계정으로 열면 나의성경이 열립니다.<br>개역개정·표준새번역·현대어성경·현대인의성경·우리말성경은 드라이브에서 바로 받아옵니다.</p>
-    <button id="gateBtn" class="gate-btn">구글 계정으로 열기</button>
-    <p class="gate-fine">이 기기에서만 쓰는 로그인입니다. 설정에서 [📦 전체 오프라인 저장]을 누르면 성경 본문이 이 기기에 저장됩니다.<br>
-    처음 한 번만 구글의 '확인되지 않은 앱' 경고가 뜹니다 — <b>고급 → 계속</b>을 누르면 다시 묻지 않습니다.</p>
-  </div>
-</div>
-
 <!-- ══ 설정 ══ -->
 <div class="toc-back" id="setBack" hidden>
   <aside class="toc-panel" role="dialog" aria-label="설정">
@@ -875,21 +839,15 @@
       <button type="button" id="setClose">닫기</button>
     </div>
     <div class="set-body">
-      <p class="lbl">로그인한 계정</p>
-      <p class="set-line" id="who">—</p>
-      <p class="off-mode-line" id="offModeLine" hidden>오프라인 모드 — 기기에 저장된 성경으로 보는 중</p>
-      <button class="set-btn" id="signOut">다른 계정으로 바꾸기</button>
-      <button class="set-btn" id="offConnect" hidden>구글 계정 연결하기</button>
-      <hr class="set-hr">
-      <p class="lbl">📦 오프라인 패키지 저장</p>
+      <p class="lbl">📦 성경 6종 · 원어사전 저장</p>
       <div class="off-card" id="offCard">
         <p class="off-stat" id="offStat">미저장</p>
         <div class="off-prog" id="offProg" hidden><div class="off-bar" id="offBar"></div></div>
         <p class="off-step" id="offStep" hidden></p>
-        <button class="set-btn" id="offSave" type="button">📦 전체 오프라인 저장</button>
+        <button class="set-btn" id="offSave" type="button">📦 지금 다시 저장</button>
         <button class="set-btn" id="offClear" type="button" hidden>🗑 오프라인 저장 비우기</button>
         <p class="off-msg" id="offMsg" hidden></p>
-        <p class="off-desc">6종 역본과 원어사전·원어분해 66권을 이 기기에 저장해, 인터넷 없이도 끊김 없이 읽을 수 있습니다.</p>
+        <p class="off-desc">처음 열 때 성경 6종과 원어사전·원어분해 66권을 이 기기에 자동으로 저장합니다. 인터넷 없이도 끊김 없이 읽을 수 있습니다.</p>
       </div>
       <hr class="set-hr">
       <p class="lbl">앱</p>
@@ -904,12 +862,11 @@
 <div class="toast" id="toast"></div>
 
 
-<script src="./config.js?v=2"></script>
-<script src="./js/auth.js?v=2"></script>
-<script src="./js/data.js?v=2"></script>
-<script src="./js/bible.js?v=2"></script>
-<script src="./js/bible-tools.js?v=2"></script>
-<script src="./js/app.js?v=2"></script>
+<script src="./config.js?v=3"></script>
+<script src="./js/data.js?v=3"></script>
+<script src="./js/bible.js?v=3"></script>
+<script src="./js/bible-tools.js?v=3"></script>
+<script src="./js/app.js?v=3"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {

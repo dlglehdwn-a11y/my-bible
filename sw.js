@@ -1,12 +1,12 @@
-/* 나의성경 — 서비스 워커 (v2)
- * - VERSION('my-bible-v2') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
- * - DATA_CACHE('my-bible-data-v2') 캐시: 오프라인 패키지 데이터 —
+/* 나의성경 — 서비스 워커 (v3)
+ * - VERSION('my-bible-v3') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
+ * - DATA_CACHE('my-bible-data-v2') 캐시: 자동 저장 데이터 —
  *     개역한글 66권(data/krv/*.json) · 원어분해 66권(data/orig/*.json) ·
  *     원어사전(data/strongs.json) · 문법해설(data/morph-ko.json) · 사용 구절 색인(data/strong-verses.json)
- *   화면의 [📦 전체 오프라인 저장]이 OFFLINE_PRECACHE_DATA 메시지로 precacheData() 를 불러
+ *   첫 진입 자동 설치가 OFFLINE_PRECACHE_DATA 메시지로 precacheData() 를 불러
  *   이 캐시를 한꺼번에 채운다. 오프라인에서 66권·원어사전·사용 구절 검색이 모두 이 캐시로 동작한다.
- * - 드라이브 비공개 성경 본문 5종은 여기(서비스 워커 캐시)에 저장하지 않는다 —
- *   앱의 IndexedDB(my-bible-offline-v1, js/data.js)에만 저장된다.
+ * - 성경 5종 본문(data/versions/*.json)은 앱의 IndexedDB(my-bible-offline-v1, js/data.js)에만 저장된다 —
+ *   서비스 워커 캐시에 중복 보관하지 않는다(fetch 핸들러가 그 경로를 건드리지 않는다).
  *
  * 판을 올릴 때는 반드시 VERSION과 index.html의 ?v= 번호를 함께 올린다.
  * - install: 모든 껍데기를 HTTP 캐시를 건너뛰고(cache: 'reload') 새로 받아 캐시한 뒤
@@ -16,10 +16,11 @@
  *   오프라인 패키지 데이터 캐시(DATA_CACHE)는 판을 올려도 보존한다 — 껍데기만 새로 받는다.
  * - index.html: controllerchange가 오면 한 번 새로고침해 새 판을 바로 보여 준다.
  */
-const VERSION = 'my-bible-v2';
+const VERSION = 'my-bible-v3';
 // v1 (2026-12-20): 교회 사역 서재에서 성경·원어를 독립 PWA 「나의성경」으로 분리 구축
 // 2026-12-20: 절 다중 선택 · 원어사전 업그레이드(사용 구절·어원·내용복사) · 뒤로가기(모달·장 이동) 기록 추가
 // v2 (2026-12-20): 오프라인 패키지 — IndexedDB(my-bible-offline-v1) + DATA_CACHE(my-bible-data-v2) 일괄 프리캐시
+// v3 (2026-12-21): 로그인·비밀번호 없이 첫 진입 자동 저장 — 성경 5종(data/versions/) + 개역한글 66권 + 원어사전 전체를 자동 설치
 const DATA_CACHE = 'my-bible-data-v2';
 const BOOKS = [
   'Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch',
@@ -46,12 +47,11 @@ function dataUrls(kind) {
 const SHELL = [
   './',
   './index.html',
-  './config.js?v=2',
-  './js/auth.js?v=2',
-  './js/data.js?v=2',
-  './js/bible.js?v=2',
-  './js/bible-tools.js?v=2',
-  './js/app.js?v=2',
+  './config.js?v=3',
+  './js/data.js?v=3',
+  './js/bible.js?v=3',
+  './js/bible-tools.js?v=3',
+  './js/app.js?v=3',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -181,6 +181,9 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
+
+  // 성경 5종 자동 저장 자료(data/versions/) — IndexedDB 에 저장되므로 SW 캐시에 중복 보관하지 않는다(브라우저가 직접 받는다)
+  if (url.pathname.indexOf('/data/versions/') >= 0) return;
 
   // 오프라인 패키지 데이터(data/) — DATA_CACHE(my-bible-data-v2) 먼저 → 껍데기 캐시 → 네트워크
   if (url.pathname.indexOf('/data/') >= 0) {
