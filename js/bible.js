@@ -1713,9 +1713,8 @@
       return;
     }
     var u = new window.SpeechSynthesisUtterance(text);
-    u.lang = 'ko-KR';
-    u.voice = voice;
-    u.rate = TTS.rate; u.pitch = 1; u.volume = 1;
+    try { u.lang = 'ko-KR'; u.voice = voice; u.rate = TTS.rate; u.pitch = 1; u.volume = 1; }
+    catch (e) { try { u.lang = 'ko-KR'; u.rate = TTS.rate; } catch (e2) {} }
     u.onend = advance;
     u.onerror = function (ev) {
       if (gen !== TTS.gen || TTS.state !== 'playing') return;
