@@ -1936,6 +1936,7 @@
     TTS.active = true; TTS.state = 'playing';
     TTS.book = B.book; TTS.ch = B.ch; TTS.verse = Math.max(1, +verse || 1);
     ttsPaintBar();
+    listeningSync();                                          // v5: 첫 절 목소리를 기다리는 동안에도 화면을 깨워 둔다
     var v0 = TTS.verse;
     ttsWaitVoices(function () { if (TTS.active && TTS.state === 'playing') ttsSpeakAt(v0); });
   }
