@@ -1,4 +1,4 @@
-/* 나의성경 — 📖 성경·원어 화면 (v21)
+/* 나의성경 — 📖 성경·원어 화면 (v4: 🎧 듣기 TTS · 첫 화면 시작 위치)
  *  - 성경 본문 역본 6종: 개역개정(기본 최우선) · 표준새번역 · 현대어성경 · 현대인의성경 · 우리말성경 — 드라이브 비공개 / 개역한글 — 내장(공개 도메인)
  *  - 상단 역본 배지 → 역본 선택(6종 자유 전환). 기본 최우선은 개역개정.
  *  - 절 클릭: 선택 하이라이트 + 컴팩트 하단 액션 시트(형광펜 6색·지우개 / 북마크·복사·노트 / 역본비교·원어사전·취소)
@@ -13,8 +13,14 @@
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
+  // seojae.* — 형광펜·북마크·노트·읽기표·히스토리(같은 출처의 「교회 사역 서재」 성경 탭과 이어지는 내용 저장)
   function LSget(k, d) { try { var v = localStorage.getItem('seojae.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function LSset(k, v) { try { localStorage.setItem('seojae.' + k, JSON.stringify(v)); } catch (e) {} }
+  // mybible.* — 이 앱만의 화면 상태(읽던 위치·역본·글자 크기·첫 화면 시작 위치·듣기 배속).
+  //  v4: 「교회 사역 서재」가 같은 출처(https://dlglehdwn-a11y.github.io)의 seojae.bib.book / seojae.bib.ver 에
+  //  남겨 둔 "여호수아·개역한글"이 나의성경 첫 화면으로 새어 나오던 문제를 막기 위해 따로 둔다.
+  function PLSget(k, d) { try { var v = localStorage.getItem('mybible.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
+  function PLSset(k, v) { try { localStorage.setItem('mybible.' + k, JSON.stringify(v)); } catch (e) {} }
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   var toastT;
   function toast(msg) { var t = $('#toast'); if (!t) return; t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(function () { t.classList.remove('on'); }, 1900); }
@@ -54,15 +60,15 @@
     strong: null, smap: null, strongP: null, sidx: null,
     morph: null, morphP: null,
     vs: { gkj: newVerState(), rnksv: newVerState(), modern: newVerState(), klb: newVerState(), kb: newVerState() },
-    book: LSget('bib.book', 'Act'), ch: +LSget('bib.ch', 1) || 1,
-    ver: (function () { var v = LSget('bib.ver', 'gkj'); return VERS[v] ? v : 'gkj'; })(),
+    book: (function () { var b = PLSget('bib.book', 'Gen'); return b || 'Gen'; })(), ch: +PLSget('bib.ch', 1) || 1,
+    ver: (function () { var v = PLSget('bib.ver', 'gkj'); return VERS[v] ? v : 'gkj'; })(),
     q: '', results: null,
     cache: {},               // code -> {orig, krv, origP, krvP}
     bm: LSget('bibbm', {}) || {},
     hl: LSget('bibhl', {}) || {},       // code ch:v -> 색 이름(pink…purple)
     notes: LSget('bibnote', {}) || {},  // code ch:v -> 메모 글
     hist: LSget('bibhist', []) || [],   // 최근 읽은 책·장 [{b,c,at}]
-    fontSize: Math.max(12, Math.min(26, +LSget('bib.font', 16) || 16)),
+    fontSize: (function () { var f = PLSget('bib.font', null); if (f == null) f = LSget('bib.font', 16); return Math.max(12, Math.min(26, +f || 16)); })(),
     sv: null, svP: null,      // 스트롱 번호 → 사용 구절 색인(strong-verses.json)
     started: false
   };
@@ -119,6 +125,39 @@
     if (!B.meta) return -1;
     for (var i = 0; i < B.meta.books.length; i++) if (B.meta.books[i].id === code) return i;
     return -1;
+  }
+
+  // ══════════ 첫 화면 시작 위치 설정 (v4) ══════════
+  //  last(기본): 마지막 보던 책·장 · genesis: 항상 창세기 1장 · fixed: [📍 현재 위치로 고정]으로 정해 둔 책·장
+  var START_GEN = { b: 'Gen', c: 1 };
+  function startPref() {
+    var s = PLSget('start', null);
+    if (s && typeof s === 'object' && s.mode === 'genesis') return { mode: 'genesis' };
+    if (s && typeof s === 'object' && s.mode === 'fixed') return { mode: 'fixed', b: s.b || START_GEN.b, c: +s.c || 1 };
+    return { mode: 'last' };
+  }
+  function applyStartPref() {
+    var sp = startPref();
+    if (sp.mode === 'genesis') { B.book = START_GEN.b; B.ch = START_GEN.c; }
+    else if (sp.mode === 'fixed' && bookOf(sp.b)) { B.book = sp.b; B.ch = sp.c || 1; }
+    if (!bookOf(B.book)) { B.book = START_GEN.b; B.ch = START_GEN.c; }
+    var cc = chapterCount(B.book);
+    B.ch = Math.max(1, Math.min(cc || 1, +B.ch || 1));
+    return sp;
+  }
+  function setStartMode(mode) {
+    PLSset('start', mode === 'genesis' ? { mode: 'genesis' } : { mode: 'last' });
+    return startPref();
+  }
+  function pinStartHere() {
+    PLSset('start', { mode: 'fixed', b: B.book, c: B.ch });
+    return startPref();
+  }
+  function describeStart() {
+    var sp = startPref();
+    if (sp.mode === 'genesis') return '앱을 열 때마다 창세기 1장 1절로 시작합니다';
+    if (sp.mode === 'fixed') { var b = bookOf(sp.b); return (b ? b.ko : sp.b) + ' ' + sp.c + '장으로 고정 — 앱을 열 때마다 여기서 시작합니다'; }
+    return '마지막으로 보던 책·장에서 이어서 엽니다';
   }
 
   // ══════════ 원어사전 부가 자료 — 사용 구절 색인 · 구절 참조 링크 · 어원 ══════════
@@ -480,8 +519,9 @@
     if (!bookOf(book)) return;
     var cc = chapterCount(book);
     ch = Math.max(1, Math.min(cc || 1, ch || 1));
+    ttsOnLocationChange(book, ch);
     B.book = book; B.ch = ch;
-    LSset('bib.book', book); LSset('bib.ch', ch);
+    PLSset('bib.book', book); PLSset('bib.ch', ch);
     if (B.q.trim()) { var qi = $('#bibQ'); if (qi) qi.value = ''; B.q = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true; }
     renderBar();
     $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
@@ -503,7 +543,7 @@
     if (t.b === B.book) gotoChapter(t.c);
     else gotoBookChapter(t.b, t.c);
   }
-  function verNoteText() {
+  function verNoteText(shown) {
     var ev = effVer();
     if (B.ver !== 'krv') {
       var st = B.vs[B.ver].state;
@@ -512,16 +552,19 @@
       if (st === 'none' && ev !== B.ver) return verLabel(B.ver) + '을 불러오지 못해 ' + verLabel(ev) + '으로 보는 중';
       if (st === 'ok' && isOfflineRead()) return verLabel(B.ver) + ' · 오프라인 저장본';
     }
-    return VERS[ev].note;
+    return VERS[shown || ev].note;
   }
   function renderVerBar() {
     var vb = $('#bibVerBtn'); if (!vb) return;
     var ev = effVer();
-    vb.textContent = VERS[ev].label + ' ▾';
-    vb.classList.toggle('krv', ev === 'krv');
-    vb.classList.toggle('alt', ev !== 'gkj' && ev !== 'krv');
+    // 고른 역본(기본 개역개정)이 아직 오는 중이면, 잠깐 보이는 개역한글이 아니라 그 역본 이름을 배지에 띄운다
+    var st = B.ver !== 'krv' ? B.vs[B.ver] : null;
+    var show = (ev === 'krv' && st && (st.state === 'loading' || st.state === 'idle')) ? B.ver : ev;
+    vb.textContent = VERS[show].label + ' ▾';
+    vb.classList.toggle('krv', show === 'krv');
+    vb.classList.toggle('alt', show !== 'gkj' && show !== 'krv');
     var note = $('#bibVerNote');
-    if (note) note.textContent = verNoteText();
+    if (note) note.textContent = verNoteText(show);
     renderVerMenu();
   }
   // ── 역본 선택 메뉴 (v21) ──
@@ -546,10 +589,10 @@
   function chooseVer(v) {
     if (!VERS[v]) return;
     if (v === 'krv') {
-      B.ver = 'krv'; LSset('bib.ver', 'krv'); closeVerMenu(); renderAll(); toast('개역한글로 봅니다'); return;
+      B.ver = 'krv'; PLSset('bib.ver', 'krv'); closeVerMenu(); renderAll(); toast('개역한글로 봅니다'); return;
     }
     if (B.vs[v].state === 'none') B.vs[v].state = 'idle';
-    B.ver = v; LSset('bib.ver', v); closeVerMenu(); renderAll();
+    B.ver = v; PLSset('bib.ver', v); closeVerMenu(); renderAll();
     if (B.vs[v].state !== 'ok') {
       tryVer(v).then(function () {
         renderAll();
@@ -604,6 +647,7 @@
     $$('#bibVerses .vrow').forEach(function (el) {
       el.onclick = function () { openAct(B.book, B.ch, +el.dataset.v); };
     });
+    ttsPaintNow();
   }
   function recordHist(code, ch) {
     if (!code || !ch) return;
@@ -635,13 +679,20 @@
     var v = B.ver === 'krv' ? null : B.ver;
     if (!v) return;
     if (B.vs[v].state === 'none') B.vs[v].state = 'idle';
-    if (B.vs[v].state !== 'ok') tryVer(v).then(function () { renderAll(); });
+    if (B.vs[v].state !== 'ok') {
+      renderVerBar();
+      tryVer(v).then(function () {
+        // v4: 개역개정(IndexedDB/배포 파일)이 준비되는 즉시 그 역본으로 다시 그린다 — 개역한글 화면으로 남지 않게
+        if (effVer() === v) renderAll(); else renderVerBar();
+      });
+    }
   }
   function open() {
     if (!B.started) {
       B.started = true;
       ensureMeta().then(function () {
-        if (!bookOf(B.book)) { B.book = B.meta.books[0].id; B.ch = 1; }
+        applyStartPref();                                   // v4: 첫 화면 시작 위치 설정(기본: 마지막 보던 말씀, 저장값이 없으면 창세기 1장)
+        PLSset('bib.book', B.book); PLSset('bib.ch', B.ch);
         renderBar();
         return loadBook(B.book).then(function () { renderAll(); });
       }).catch(function (e) {
@@ -661,8 +712,9 @@
     if (ch === B.ch) return;
     var run = function () {
       if (ACT.open) hideAct();
+      ttsOnLocationChange(B.book, ch);
       pushChapLayer(B.book, B.ch);
-      B.ch = ch; LSset('bib.ch', ch);
+      B.ch = ch; PLSset('bib.ch', ch);
       recordHist(B.book, B.ch);
       renderBar();
       $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
@@ -1527,12 +1579,296 @@
       el.onclick = function () {
         var code = el.dataset.b, ch = +el.dataset.c, v = +el.dataset.v;
         $('#bibBmPanel').hidden = true;
+        ttsOnLocationChange(code, ch);
         if (code !== B.book || ch !== B.ch) pushChapLayer(B.book, B.ch);
-        B.book = code; B.ch = ch; LSset('bib.book', code); LSset('bib.ch', ch);
+        B.book = code; B.ch = ch; PLSset('bib.book', code); PLSset('bib.ch', ch);
         renderBar();
         loadBook(code).then(function () { renderAll(); flashVerse(v); openActNew(code, ch, v); });
       };
     });
+  }
+
+  // ══════════ 🎧 듣기 — TTS 오디오 플레이어 (v4) ══════════
+  //  · 상단 🎧 버튼(한 번 누르면 켜기/끄기): 지금 장을 선택된 역본(effVer)으로 1절부터 낭독.
+  //    절 메뉴가 열려 있으면(절을 골라 둔 상태) 그 절부터, 절 메뉴의 [🎧 여기서 듣기]로도 시작.
+  //  · Web Speech API(window.speechSynthesis · ko-KR)로 한 절씩 차례로 읽고, 읽는 절을 .tts-now로 강조·따라 스크롤.
+  //  · 미니 재생 바: ▶/⏸ · ⏹ · 이전 절/다음 절 · 배속(−/＋ 0.1x씩 0.7~2.0x, 숫자를 누르면 0.8·1.0·1.2·1.5·1.8 순환) · 자동 다음 장(기본 ON)
+  //  · 배속·자동 다음 장은 localStorage(mybible.tts.rate · mybible.tts.auto)에 저장해 다음 낭독에도 그대로.
+  //    재생 중 배속을 바꾸면 지금 절부터 새 속도로 바로 다시 읽는다.
+  //  · 한국어 목소리가 없는 환경(헤드리스 등)에서는 안내 토스트를 띄우고, 화면 강조 타이머로 흐름을 이어 간다.
+  var TTS_RATES = [0.8, 1.0, 1.2, 1.5, 1.8];
+  var TTS_MIN = 0.7, TTS_MAX = 2.0;
+  var TTS = {
+    active: false, state: 'idle', book: '', ch: 1, verse: 1,
+    rate: (function () { var r = +PLSget('tts.rate', 1.0); if (!(r >= TTS_MIN && r <= TTS_MAX)) r = 1.0; return Math.round(r * 10) / 10; })(),
+    auto: PLSget('tts.auto', true) !== false,
+    gen: 0, timer: null, timerEnd: 0, utt: null,
+    spanKey: '', spanStart: 0, noVoiceToastShown: false, _nav: false, voiceWait: null, voiceChecked: false
+  };
+
+  function ttsSupported() {
+    return typeof window.speechSynthesis !== 'undefined' && typeof window.SpeechSynthesisUtterance !== 'undefined';
+  }
+  function ttsVoices() {
+    if (!ttsSupported()) return [];
+    try { return window.speechSynthesis.getVoices() || []; } catch (e) { return []; }
+  }
+  function ttsPickVoice() {
+    var vs = ttsVoices(), ko = [], i;
+    for (i = 0; i < vs.length; i++) {
+      var lg = String(vs[i].lang || vs[i].language || '').toLowerCase();
+      if (lg.indexOf('ko') === 0) ko.push(vs[i]);
+    }
+    if (!ko.length) return null;
+    for (i = 0; i < ko.length; i++) if (/^ko[-_]kr/i.test(ko[i].lang || '') && ko[i].localService) return ko[i];
+    for (i = 0; i < ko.length; i++) if (/^ko[-_]kr/i.test(ko[i].lang || '')) return ko[i];
+    return ko[0];
+  }
+  // 목소리 목록은 브라우저에 따라 늦게 도착한다 — 처음 한 번만 잠깐(최대 0.9초) 기다린다
+  function ttsWaitVoices(cb) {
+    // 목소리 목록이 비어 있는 것은 처음 한 번만 잠깐 기다려 본다(그 뒤에는 곧바로 진행)
+    if (!ttsSupported() || ttsVoices().length || TTS.voiceWait || TTS.voiceChecked) { cb(); return; }
+    var done = false;
+    var finish = function () {
+      if (done) return; done = true; TTS.voiceChecked = true;
+      try { window.speechSynthesis.removeEventListener('voiceschanged', finish); } catch (e) {}
+      if (TTS.voiceWait) { clearInterval(TTS.voiceWait.poll); clearTimeout(TTS.voiceWait.t); TTS.voiceWait = null; }
+      cb();
+    };
+    TTS.voiceWait = { poll: setInterval(function () { if (ttsVoices().length) finish(); }, 120), t: setTimeout(finish, 900) };
+    try { window.speechSynthesis.addEventListener('voiceschanged', finish); } catch (e) {}
+  }
+  function ttsClearTimer() { if (TTS.timer) { clearTimeout(TTS.timer); TTS.timer = null; } }
+  function ttsCancelSpeech() { try { if (ttsSupported()) window.speechSynthesis.cancel(); } catch (e) {} TTS.utt = null; }
+
+  function ttsPaintBtn() {
+    var btn = $('#ttsBtn');
+    if (!btn) return;
+    btn.classList.toggle('on', TTS.active);
+    btn.setAttribute('aria-pressed', TTS.active ? 'true' : 'false');
+    btn.title = TTS.active ? '듣기 끄기' : '듣기 — 이 장을 소리로 읽기';
+  }
+  function ttsPaintBar() {
+    var bar = $('#ttsBar'); if (!bar) return;
+    ttsPaintBtn();
+    bar.hidden = !TTS.active;
+    document.body.classList.toggle('tts-on', TTS.active);
+    if (!TTS.active) return;
+    var b = bookOf(TTS.book);
+    var ref = $('#ttsRef'); if (ref) ref.textContent = (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장 ' + TTS.verse + '절';
+    var vr = $('#ttsVer'); if (vr) vr.textContent = verLabel(effVer());
+    var pb = $('#ttsPlay');
+    if (pb) {
+      pb.textContent = TTS.state === 'playing' ? '⏸' : '▶';
+      pb.setAttribute('aria-label', TTS.state === 'playing' ? '일시정지' : '재생');
+      pb.title = TTS.state === 'playing' ? '일시정지' : '재생';
+    }
+    var rt = $('#ttsRate'); if (rt) rt.textContent = TTS.rate.toFixed(1) + 'x';
+    var au = $('#ttsAuto'); if (au) au.checked = !!TTS.auto;
+    var arr = chapterArr(B.book, B.ch) || [];
+    var pv = $('#ttsPrev'); if (pv) pv.disabled = !(TTS.verse > 1 || neighborChapter(-1));
+    var nx = $('#ttsNext'); if (nx) nx.disabled = !(TTS.verse < arr.length || neighborChapter(1));
+  }
+  function ttsPaintNow() {
+    var on = TTS.active && TTS.book === B.book && TTS.ch === B.ch;
+    $$('#bibVerses .vrow').forEach(function (el) {
+      var cur = !!(on && +el.dataset.v === TTS.verse);
+      el.classList.toggle('tts-now', cur);
+      if (cur) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
+    });
+    if (!on) return;
+    var el = $('#bibVerses .vrow.tts-now'); if (!el) return;
+    var r = el.getBoundingClientRect();
+    var bar = $('#ttsBar'); var bh = (bar && !bar.hidden) ? bar.getBoundingClientRect().height : 0;
+    var topSafe = 64, botSafe = (window.innerHeight || 0) - bh - 28;
+    if (r.top < topSafe || r.bottom > botSafe) {
+      try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+    }
+  }
+
+  // ── 한 절 읽기 ──
+  function ttsSpeakAt(v) {
+    var gen = ++TTS.gen;
+    ttsClearTimer(); ttsCancelSpeech();
+    TTS.book = B.book; TTS.ch = B.ch; TTS.verse = v; TTS.state = 'playing';
+    ttsPaintNow(); ttsPaintBar();
+    var vt = verseTextFor(B.book, B.ch, v);
+    var text = (vt && vt.text != null) ? String(vt.text).trim() : '';
+    var key = B.book + ':' + B.ch, skip = false;
+    if (vt && vt.merged) {
+      // 합쳐진 절(역본에 따라 두 절이 한 덩어리) — 앞 절에서 이미 읽었으면 다시 읽지 않고 건너뛴다
+      if (TTS.spanKey === key && TTS.spanStart === vt.merged && v > vt.merged) skip = true;
+      else { TTS.spanKey = key; TTS.spanStart = vt.merged; }
+    } else if (TTS.spanKey === key) TTS.spanKey = '';
+    if (skip || !text) {
+      TTS.timer = setTimeout(function () { if (gen === TTS.gen && TTS.state === 'playing') ttsAdvance(); }, skip ? 90 : 450);
+      return;
+    }
+    var advance = function () { if (gen !== TTS.gen || TTS.state !== 'playing') return; ttsAdvance(); };
+    var voice = ttsPickVoice();
+    if (!voice) {
+      if (!TTS.noVoiceToastShown) { TTS.noVoiceToastShown = true; toast('한국어 읽기 목소리가 없어요 — 기기 설정에서 한국어 음성을 설치해 주세요'); }
+      ttsTimerRun(text.length, gen, advance);
+      return;
+    }
+    var u = new window.SpeechSynthesisUtterance(text);
+    u.lang = 'ko-KR';
+    u.voice = voice;
+    u.rate = TTS.rate; u.pitch = 1; u.volume = 1;
+    u.onend = advance;
+    u.onerror = function (ev) {
+      if (gen !== TTS.gen || TTS.state !== 'playing') return;
+      var er = ev && ev.error;
+      if (er === 'canceled' || er === 'interrupted') return;      // 우리가 취소한 것 — 무시
+      ttsTimerRun(text.length, gen, advance);                      // 엔진 오류 — 화면 흐름만이라도 이어 간다
+    };
+    TTS.utt = u;
+    setTimeout(function () { if (gen === TTS.gen && TTS.state === 'playing') { try { window.speechSynthesis.speak(u); } catch (e) { ttsTimerRun(text.length, gen, advance); } } }, 30);
+  }
+  // 목소리 없는 환경 — 글 길이와 배속으로 어림한 시간만큼 머문 뒤 다음 절로
+  function ttsTimerRun(len, gen, advance) {
+    ttsClearTimer();
+    var ms = Math.round(Math.max(700, Math.min(7000, (len || 10) * 120 / TTS.rate)));
+    TTS.timerEnd = Date.now() + ms;
+    TTS.timer = setTimeout(function () { TTS.timer = null; if (gen === TTS.gen && TTS.state === 'playing') advance(); }, ms);
+  }
+  function ttsAdvance() {
+    var arr = chapterArr(B.book, B.ch) || [];
+    var next = TTS.verse + 1;
+    if (next <= arr.length) { ttsSpeakAt(next); return; }
+    if (TTS.auto) {
+      var nx = neighborChapter(1);
+      if (nx) { ttsGoto(nx.b, nx.c, 1); return; }
+      toast('마지막 장까지 다 읽었습니다');
+    } else {
+      toast((bookOf(B.book) ? bookOf(B.book).ko : B.book) + ' ' + B.ch + '장을 다 읽었습니다');
+    }
+    ttsStop(true);
+  }
+  // 자동 다음 장 — 듣기를 끄지 않고 장을 옮겨 이어 읽는다
+  function ttsGoto(book, ch, verse) {
+    if (!bookOf(book)) return;
+    var cc = chapterCount(book);
+    ch = Math.max(1, Math.min(cc || 1, ch || 1));
+    TTS._nav = true;
+    if (ACT.open) hideAct();
+    B.book = book; B.ch = ch;
+    PLSset('bib.book', book); PLSset('bib.ch', ch);
+    if (B.q.trim()) { var qi = $('#bibQ'); if (qi) qi.value = ''; B.q = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true; }
+    recordHist(book, ch);
+    renderBar();
+    $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
+    loadBook(book).then(function () {
+      TTS._nav = false;
+      renderAll();
+      window.scrollTo(0, 0);
+      if (TTS.active) ttsSpeakAt(verse || 1);
+    }).catch(function () { TTS._nav = false; if (TTS.active) ttsStop(true); });
+  }
+  function ttsStart(verse) {
+    if (!ttsSupported()) { toast('이 브라우저에서는 듣기를 지원하지 않습니다'); return; }
+    if (!chapterArr(B.book, B.ch)) {
+      TTS.active = true; TTS.state = 'idle'; ttsPaintBar();
+      loadBook(B.book).then(function () { renderAll(); if (TTS.active) ttsStart(verse); }).catch(function () { ttsStop(true); });
+      return;
+    }
+    if (B.q.trim()) {                                         // 원어사전 검색 중이면 본문으로 돌아와 읽는다
+      B.q = ''; var qi = $('#bibQ'); if (qi) qi.value = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true;
+      renderSearchUI();
+    }
+    TTS.active = true; TTS.state = 'playing';
+    TTS.book = B.book; TTS.ch = B.ch; TTS.verse = Math.max(1, +verse || 1);
+    ttsPaintBar();
+    var v0 = TTS.verse;
+    ttsWaitVoices(function () { if (TTS.active && TTS.state === 'playing') ttsSpeakAt(v0); });
+  }
+  function ttsPause() {
+    if (!TTS.active || TTS.state !== 'playing') return;
+    TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
+    TTS.state = 'paused'; ttsPaintBar();
+  }
+  function ttsResume() {
+    if (!TTS.active || TTS.state === 'playing') return;
+    TTS.state = 'playing'; ttsPaintBar();
+    ttsSpeakAt(TTS.verse);
+  }
+  function ttsTogglePlay() { if (!TTS.active) return; if (TTS.state === 'playing') ttsPause(); else ttsResume(); }
+  function ttsStop(silent) {
+    TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
+    TTS.active = false; TTS.state = 'idle'; TTS.spanKey = '';
+    ttsPaintNow(); ttsPaintBar();
+    if (!silent) toast('듣기를 멈췄습니다');
+  }
+  function ttsToggle() {
+    if (TTS.active) { ttsStop(); return; }
+    if (ACT.open && ACT.code === B.book && ACT.ch === B.ch) {   // 절을 골라 둔 상태면 그 절부터
+      var sv = ACT.v;
+      afterCloseAct(function () { if (TTS.active) ttsStop(true); ttsStart(sv); });
+      return;
+    }
+    ttsStart(1);
+  }
+  function ttsStep(d) {
+    if (!TTS.active) return;
+    var arr = chapterArr(TTS.book, TTS.ch) || [];
+    var nv = TTS.verse + d;
+    if (nv < 1) {
+      var pv = neighborChapter(-1);
+      if (pv) ttsGoto(pv.b, pv.c, verseCount(pv.b, pv.c) || 1); else toast('첫 절입니다');
+      return;
+    }
+    if (nv > arr.length) {
+      var nx = neighborChapter(1);
+      if (nx) ttsGoto(nx.b, nx.c, 1); else toast('마지막 절입니다');
+      return;
+    }
+    TTS.state = 'playing';
+    ttsSpeakAt(nv);
+  }
+  function ttsSetRate(r, quiet) {
+    r = Math.round(Math.max(TTS_MIN, Math.min(TTS_MAX, +r || 1)) * 10) / 10;
+    if (r === TTS.rate) { ttsPaintBar(); return; }
+    TTS.rate = r; PLSset('tts.rate', r); ttsPaintBar();
+    if (TTS.active && TTS.state === 'playing') ttsSpeakAt(TTS.verse);   // 재생 중이면 지금 절부터 새 속도로 바로
+    if (!quiet) toast('배속 ' + r.toFixed(1) + 'x');
+  }
+  function ttsStepRate(d) { ttsSetRate(TTS.rate + d); }
+  function ttsCycleRate() {
+    var next = TTS_RATES[0];
+    for (var i = 0; i < TTS_RATES.length; i++) { if (TTS_RATES[i] > TTS.rate + 0.001) { next = TTS_RATES[i]; break; } }
+    ttsSetRate(next);
+  }
+  function ttsSetAuto(on) {
+    TTS.auto = !!on; PLSset('tts.auto', TTS.auto);
+    toast(TTS.auto ? '자동 다음 장 켜짐' : '자동 다음 장 꺼짐');
+  }
+  function ttsCleanup() { TTS.gen++; ttsClearTimer(); ttsCancelSpeech(); }
+  // 다른 장·책으로 옮겨 가면 듣기를 안전하게 멈춘다(자동 다음 장 이동 TTS._nav는 except)
+  function ttsOnLocationChange(book, ch) {
+    if (!TTS.active || TTS._nav) return;
+    if (book === B.book && ch === B.ch) return;
+    ttsStop(true);
+    toast('이동해서 듣기를 멈췄습니다');
+  }
+  function ttsBind() {
+    var tb = $('#ttsBtn'); if (tb) tb.onclick = ttsToggle;
+    var tx = $('#ttsClose'); if (tx) tx.onclick = function () { ttsStop(); };
+    var tp = $('#ttsPlay'); if (tp) tp.onclick = ttsTogglePlay;
+    var ts = $('#ttsStop'); if (ts) ts.onclick = function () { ttsStop(); };
+    var tvp = $('#ttsPrev'); if (tvp) tvp.onclick = function () { ttsStep(-1); };
+    var tvn = $('#ttsNext'); if (tvn) tvn.onclick = function () { ttsStep(1); };
+    var tsl = $('#ttsSlower'); if (tsl) tsl.onclick = function () { ttsStepRate(-0.1); };
+    var tsf = $('#ttsFaster'); if (tsf) tsf.onclick = function () { ttsStepRate(0.1); };
+    var trt = $('#ttsRate'); if (trt) trt.onclick = ttsCycleRate;
+    var tau = $('#ttsAuto'); if (tau) tau.onchange = function () { ttsSetAuto(this.checked); };
+    var att = $('#actTts'); if (att) att.onclick = function () {
+      if (!ACT.open) return;
+      var sv = ACT.v;
+      afterCloseAct(function () { if (TTS.active) ttsStop(true); ttsStart(sv); });
+    };
+    try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
+    ttsPaintBar();
   }
 
   // ══════════ 이벤트 연결 ══════════
@@ -1544,13 +1880,13 @@
     applyBibFont();
     $('#bibFontDown').onclick = function () {
       B.fontSize = Math.max(12, B.fontSize - 1);
-      LSset('bib.font', B.fontSize);
+      PLSset('bib.font', B.fontSize);
       applyBibFont();
       toast('글자 크기 ' + B.fontSize + 'px');
     };
     $('#bibFontUp').onclick = function () {
       B.fontSize = Math.min(26, B.fontSize + 1);
-      LSset('bib.font', B.fontSize);
+      PLSset('bib.font', B.fontSize);
       applyBibFont();
       toast('글자 크기 ' + B.fontSize + 'px');
     };
@@ -1673,6 +2009,9 @@
     // 사전 상세
     $('#sdClose').onclick = function () { navCloseLayer('sdetail'); };
     $('#sdSearch').onclick = focusSearchFromOverlay;
+
+    // 🎧 듣기 (v4) — 상단 🎧 버튼 · 미니 재생 바 · 절 메뉴의 [여기서 듣기]
+    ttsBind();
     var occC = $('#occClose'); if (occC) occC.onclick = function () { navCloseLayer('socc'); };
     var occS = $('#occSearch'); if (occS) occS.onclick = focusSearchFromOverlay;
     // 본문·관련구절 속 구절 참조(.vref) 클릭 → 그 장·절로 이동
@@ -1759,8 +2098,9 @@
     history: function () { return B.hist.slice(); },
     openNoteFor: function (book, ch, v) {
       if (!bookOf(book)) return;
+      ttsOnLocationChange(book, ch);
       if (book !== B.book || ch !== B.ch) pushChapLayer(B.book, B.ch);
-      B.book = book; B.ch = ch; LSset('bib.book', book); LSset('bib.ch', ch);
+      B.book = book; B.ch = ch; PLSset('bib.book', book); PLSset('bib.ch', ch);
       renderBar();
       loadBook(book).then(function () {
         renderAll();
@@ -1783,6 +2123,19 @@
       applyLocation(b, c);
     },
     setVer: function (v) { chooseVer(v); },
+    tts: {
+      toggle: ttsToggle, start: function (v) { ttsStart(v || 1); }, stop: function () { ttsStop(true); },
+      play: ttsTogglePlay, pause: ttsPause, resume: ttsResume, step: ttsStep,
+      setRate: function (r) { ttsSetRate(r, true); }, stepRate: ttsStepRate, cycleRate: ttsCycleRate, setAuto: ttsSetAuto,
+      state: function () {
+        return { active: TTS.active, state: TTS.state, book: TTS.book, ch: TTS.ch, verse: TTS.verse, rate: TTS.rate, auto: TTS.auto,
+          supported: ttsSupported(), voice: (ttsPickVoice() || {}).name || null, voices: ttsVoices().length };
+      }
+    },
+    Start: {
+      get: startPref, setMode: setStartMode, pinHere: pinStartHere, describe: describeStart,
+      apply: function () { return applyStartPref(); }
+    },
     state: function () {
       return { book: B.book, ch: B.ch, ver: effVer(), verWant: B.ver, gkj: B.vs.gkj.state, rnksv: B.vs.rnksv.state, modern: B.vs.modern.state, klb: B.vs.klb.state, kb: B.vs.kb.state,
         offline: isOfflineRead(), offlinePack: !!(S.Offline && S.Offline.isAvailable && S.Offline.isAvailable()),
@@ -1792,7 +2145,9 @@
         hl: Object.keys(B.hl).length, notes: Object.keys(B.notes).length,
         sheet: !$('#bibSheet').hidden, vs: VS.v, sel: VS.sel, detail: !$('#bibDetail').hidden, sd: SD.id,
         toc: !$('#bibToc').hidden, bm: Object.keys(B.bm).length,
-        occ: !$('#bibOcc').hidden, occId: OCC.id, occN: OCC.list.length, sv: !!B.sv };
+        occ: !$('#bibOcc').hidden, occId: OCC.id, occN: OCC.list.length, sv: !!B.sv,
+        ttsActive: TTS.active, ttsState: TTS.state, ttsVerse: TTS.verse, ttsRate: TTS.rate, ttsAuto: TTS.auto,
+        startMode: startPref().mode };
     },
     _LS: B
   };
@@ -1804,7 +2159,8 @@
     ch = Math.max(1, Math.min(cc || 1, ch));
     var same = (book === B.book && ch === B.ch);
     var run = function () {
-      B.book = book; B.ch = ch; LSset('bib.book', book); LSset('bib.ch', ch);
+      ttsOnLocationChange(book, ch);
+      B.book = book; B.ch = ch; PLSset('bib.book', book); PLSset('bib.ch', ch);
       renderBar();
       loadBook(book).then(function () { renderAll(); if (v) { flashVerse(v); openActNew(book, B.ch, v); } });
     };

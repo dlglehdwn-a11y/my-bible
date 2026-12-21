@@ -1,4 +1,4 @@
-/* 나의성경 — 앱 껍데기 (v3: 로그인·비밀번호 없는 자동 저장)
+/* 나의성경 — 앱 껍데기 (v4: 로그인·비밀번호 없는 자동 저장 + 첫 화면 시작 위치 설정 + 🎧 듣기)
  * 성경·원어 화면(js/bible.js · js/bible-tools.js)을 감싸는 최소 껍데기.
  *  - 시작: 로그인 문도 비밀번호 창도 없이 곧바로 성경 화면을 연다(startApp → Bible.open).
  *  - 첫 진입 자동 저장: 성경 6종(개역개정 우선 → 나머지 4종)과 원어사전 전체를 상단 얇은 진행 표시와 함께
@@ -122,9 +122,43 @@
   if($('#toTop')) $('#toTop').onclick = function(){ window.scrollTo({top:0, behavior:'smooth'}); };
 
   // ══════════ 설정 ══════════
+  // ── 첫 화면 시작 위치 (v4) — 마지막 보던 말씀(기본) · 항상 창세기 1장 · 📍 현재 위치로 고정 ──
+  function refreshStartCard(){
+    var B = window.SEOJAE && window.SEOJAE.Bible;
+    if (!B || !B.Start) return;
+    var sp = B.Start.get();
+    $$('#startOpts .start-opt').forEach(function(b){
+      var on = b.dataset.mode === sp.mode;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+    var pin = $('#startPinBtn');
+    if (pin) pin.classList.toggle('on', sp.mode === 'fixed');
+    var note = $('#startNote');
+    if (note) note.textContent = B.Start.describe();
+  }
+  $$('#startOpts .start-opt').forEach(function(b){
+    b.onclick = function(){
+      var B = window.SEOJAE && window.SEOJAE.Bible;
+      if (!B || !B.Start) return;
+      B.Start.setMode(b.dataset.mode);
+      refreshStartCard();
+      toast(b.dataset.mode === 'genesis' ? '첫 화면: 항상 창세기 1장' : '첫 화면: 마지막 보던 말씀');
+    };
+  });
+  var startPinBtn = $('#startPinBtn');
+  if (startPinBtn) startPinBtn.onclick = function(){
+    var B = window.SEOJAE && window.SEOJAE.Bible;
+    if (!B || !B.Start) return;
+    B.Start.pinHere();
+    refreshStartCard();
+    toast('현재 위치를 첫 화면으로 고정했습니다');
+  };
+
   function openSettings(){
     $('#setBack').hidden = false;
     refreshOffCard();
+    refreshStartCard();
     $('#appVer').textContent = '나의성경 · GitHub Pages 판 · ' + (window.__APP_BUILD || '');
   }
   function closeSettings(){ $('#setBack').hidden = true; }
@@ -322,7 +356,7 @@
     if(e && e.message) console.warn(e.message);
   });
 
-  window.__APP_BUILD = '2026-12-21.3';
+  window.__APP_BUILD = '2026-12-21.4';
 
   // 설치된 PWA를 열자마자 백그라운드에서 새 판을 확인해 자동 갱신한다
   (function checkForAppUpdate(){

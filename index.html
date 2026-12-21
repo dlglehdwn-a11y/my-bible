@@ -88,6 +88,8 @@
   .plaque .spacer{flex:1}
   .theme{position:relative;z-index:1;flex:none;width:36px;height:36px;border-radius:10px;background:var(--card2);
     border:1px solid var(--line);font-size:15px}
+  .theme.tts-btn{font-size:16px;line-height:1}
+  .theme.on{background:var(--seal);border-color:var(--seal);color:#fff6ea;box-shadow:0 2px 8px -3px rgba(142,47,34,.75)}
 
   /* ── 공통 ── */
   .pane{display:block;padding:12px 0 8px}
@@ -360,7 +362,7 @@
   .hldot.c-green{--h:var(--hl-green)} .hldot.c-blue{--h:var(--hl-blue)} .hldot.c-purple{--h:var(--hl-purple)}
   .hldot.er{display:grid;place-items:center;background:var(--card2);border:1.5px solid var(--line);color:var(--ink2);box-shadow:none}
   .hldot.er.dim{opacity:.5}
-  .act-tools{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:0 0 10px}
+  .act-tools{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:0 0 10px}
   .act-tools button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:9px 4px 8px;border-radius:11px;
     background:var(--card2);border:1px solid var(--line);font-size:12px;font-weight:650;color:var(--ink2)}
   .act-tools .ic{font-size:18px;line-height:1.15;color:var(--ink)}
@@ -565,6 +567,52 @@
   .toTop svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
   @media(max-width:430px){ .plaque h1{font-size:18px} }
 
+  /* ══════ v4 🎧 듣기 — 읽는 절 강조 · 미니 재생 바 · 첫 화면 시작 위치 설정 ══════ */
+  .vrow.tts-now{background:color-mix(in srgb,var(--gold) 16%,var(--card));border-color:color-mix(in srgb,var(--gold) 55%,var(--line));
+    box-shadow:inset 4px 0 0 var(--gold),0 3px 14px -8px rgba(155,112,40,.6);transition:background .25s,border-color .25s,box-shadow .25s}
+  .vrow.tts-now .vn{color:var(--gold)}
+  .vrow.tts-now .vn::before{content:"🎧";display:block;font-size:10px;line-height:1;margin-bottom:1px}
+  .vrow.tts-now:not(.hl-pink):not(.hl-orange):not(.hl-yellow):not(.hl-green):not(.hl-blue):not(.hl-purple){background:color-mix(in srgb,var(--gold) 16%,var(--card))}
+  .tts-bar{position:fixed;left:50%;bottom:calc(10px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:120;
+    width:min(calc(100vw - 18px),560px);padding:9px 11px 8px;border-radius:16px;background:var(--sheet);border:1px solid var(--line);
+    box-shadow:0 -8px 30px -12px rgba(0,0,0,.4),var(--shadow);animation:actup .18s ease-out}
+  .tts-top{display:flex;align-items:center;gap:6px;margin-bottom:6px}
+  .tts-ref{flex:1;min-width:0;font-family:Hahmlet,"Nanum Myeongjo",serif;font-size:14px;font-weight:800;letter-spacing:-.3px;color:var(--ink);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .tts-ver{flex:none;padding:2px 8px;border-radius:999px;background:color-mix(in srgb,var(--seal) 10%,var(--card));
+    border:1px solid color-mix(in srgb,var(--seal) 30%,var(--line));color:var(--seal);font-size:10.5px;font-weight:700}
+  .tts-x{flex:none;width:28px;height:28px;border-radius:8px;background:var(--card2);border:1px solid var(--line);font-size:12px;color:var(--ink2);line-height:1}
+  .tts-ctrl{display:flex;align-items:center;gap:6px}
+  .tts-ctrl>button{flex:none;height:40px;border-radius:11px;background:var(--card2);border:1px solid var(--line);color:var(--ink);font-size:15px;line-height:1}
+  .tts-sm{width:40px}
+  .tts-sm:disabled{opacity:.35}
+  .tts-main{width:52px;background:var(--seal) !important;border-color:transparent !important;color:#fff6ea !important;
+    font-size:17px !important;box-shadow:0 4px 12px -6px rgba(142,47,34,.75)}
+  .tts-speed{flex:1;min-width:0;display:flex;align-items:center;justify-content:flex-end;gap:4px;margin-left:2px}
+  .tts-speed button{flex:none;height:40px;min-width:34px;padding:0 8px;border-radius:11px;background:var(--card2);border:1px solid var(--line);
+    color:var(--ink);font-size:14px;font-weight:800;font-variant-numeric:tabular-nums}
+  #ttsRate{min-width:56px;color:var(--seal);border-color:color-mix(in srgb,var(--seal) 38%,var(--line));
+    background:color-mix(in srgb,var(--seal) 8%,var(--card));letter-spacing:-.2px}
+  .tts-foot{display:flex;align-items:center;gap:8px;margin-top:5px;padding-top:5px;border-top:1px solid var(--line2)}
+  .tts-auto{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:700;color:var(--ink2);cursor:pointer}
+  .tts-auto input{width:17px;height:17px;accent-color:var(--seal);margin:0}
+  .tts-tip{flex:1;min-width:0;text-align:right;font-size:10.5px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  body.tts-on{padding-bottom:calc(168px + env(safe-area-inset-bottom))}
+  body.tts-on .toast{bottom:calc(156px + env(safe-area-inset-bottom))}
+  body.tts-on .toTop{bottom:calc(158px + env(safe-area-inset-bottom))}
+  @media(max-width:370px){ .tts-tip{display:none} .tts-ctrl>button{height:38px} .tts-sm{width:36px} .tts-main{width:46px} }
+
+  /* 첫 화면 시작 위치 설정 */
+  .start-opts{display:flex;flex-direction:column;gap:6px}
+  .start-opt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;padding:9px 11px;border-radius:11px;
+    background:var(--card2);border:1px solid var(--line);text-align:left;color:var(--ink)}
+  .start-opt b{font-size:13px;font-weight:700;letter-spacing:-.2px}
+  .start-opt small{font-size:11px;color:var(--ink3)}
+  .start-opt.on{background:color-mix(in srgb,var(--seal) 10%,var(--card));border-color:color-mix(in srgb,var(--seal) 45%,var(--line));box-shadow:inset 3px 0 0 var(--seal)}
+  .start-opt.on b{color:var(--seal)}
+  .start-pin.on{background:var(--seal);color:#fff6ea;border-color:transparent}
+  .start-pin.on::after{content:" ✓"}
+
   /* ══════ 자동 저장 카드 (설정) ══════ */
   .off-card{padding:11px 12px;border-radius:12px;background:var(--card2);border:1px solid var(--line)}
   .off-stat{margin:0;font-size:13px;font-weight:700;color:var(--ink);line-height:1.5;word-break:keep-all}
@@ -586,11 +634,12 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=Noto+Serif+KR:wght@400;600&family=Noto+Serif:ital,wght@0,400;0,600;1,400&family=Noto+Serif+Hebrew:wght@400;600&display=swap">
 <div class="wrap">
   <header class="plaque">
-    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=3" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=4" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
     <div style="min-width:0;flex:1">
       <h1>나의성경</h1>
       <p class="sub" id="hdSub">성경 6종 역본 · 원어사전</p>
     </div>
+    <button class="theme tts-btn" id="ttsBtn" aria-label="듣기" aria-pressed="false" title="듣기 — 이 장을 소리로 읽기">🎧</button>
     <button class="theme" id="setBtn" aria-label="설정">⚙</button>
     <button class="theme" id="themeBtn" aria-label="밝기 바꾸기">◐</button>
   </header>
@@ -699,6 +748,7 @@
     <button id="actBm" aria-pressed="false"><span class="ic">☆</span><span class="lb">북마크</span></button>
     <button id="actCopy"><span class="ic">⧉</span><span class="lb">복사</span></button>
     <button id="actNote" aria-pressed="false"><span class="ic">✎</span><span class="lb">노트</span></button>
+    <button id="actTts"><span class="ic">🎧</span><span class="lb">여기서 듣기</span></button>
   </div>
   <div class="act-bottom">
     <button id="actCmp">역본비교</button>
@@ -850,6 +900,14 @@
         <p class="off-desc">처음 열 때 성경 6종과 원어사전·원어분해 66권을 이 기기에 자동으로 저장합니다. 인터넷 없이도 끊김 없이 읽을 수 있습니다.</p>
       </div>
       <hr class="set-hr">
+      <p class="lbl">🏠 첫 화면 시작 위치</p>
+      <div class="start-opts" id="startOpts" role="group" aria-label="첫 화면 시작 위치">
+        <button type="button" class="start-opt on" data-mode="last" aria-pressed="true"><b>마지막 보던 말씀</b><small>읽던 책·장에서 이어 엽니다</small></button>
+        <button type="button" class="start-opt" data-mode="genesis" aria-pressed="false"><b>항상 창세기 1장</b><small>앱을 열 때마다 창세기 1장 1절</small></button>
+      </div>
+      <button type="button" class="set-btn start-pin" id="startPinBtn">📍 현재 위치로 고정</button>
+      <p class="set-note" id="startNote">마지막으로 보던 책·장에서 이어서 엽니다</p>
+      <hr class="set-hr">
       <p class="lbl">앱</p>
       <p class="set-line" id="appVer">—</p>
       <button class="set-btn" id="swUpdate">새 판 확인</button>
@@ -859,14 +917,38 @@
 
 <button type="button" class="toTop" id="toTop" aria-label="맨 위로" title="맨 위로"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5 12 5l6.5 6.5"/></svg></button>
 
+<!-- ══ 🎧 듣기 미니 재생 바 (v4) ══ -->
+<div class="tts-bar" id="ttsBar" hidden role="region" aria-label="듣기 재생 바">
+  <div class="tts-top">
+    <span class="tts-ref" id="ttsRef">—</span>
+    <span class="tts-ver" id="ttsVer"></span>
+    <button type="button" class="tts-x" id="ttsClose" aria-label="듣기 끄기" title="듣기 끄기">✕</button>
+  </div>
+  <div class="tts-ctrl">
+    <button type="button" class="tts-sm" id="ttsPrev" aria-label="이전 절" title="이전 절">⏮</button>
+    <button type="button" class="tts-main" id="ttsPlay" aria-label="일시정지" title="일시정지">⏸</button>
+    <button type="button" class="tts-sm" id="ttsStop" aria-label="정지" title="정지">⏹</button>
+    <button type="button" class="tts-sm" id="ttsNext" aria-label="다음 절" title="다음 절">⏭</button>
+    <div class="tts-speed" role="group" aria-label="배속 조절">
+      <button type="button" id="ttsSlower" aria-label="배속 느리게" title="느리게 −0.1x">−</button>
+      <button type="button" id="ttsRate" title="눌러서 0.8·1.0·1.2·1.5·1.8x 순환">1.0x</button>
+      <button type="button" id="ttsFaster" aria-label="배속 빠르게" title="빠르게 ＋0.1x">＋</button>
+    </div>
+  </div>
+  <div class="tts-foot">
+    <label class="tts-auto"><input type="checkbox" id="ttsAuto" checked><span>자동 다음 장</span></label>
+    <span class="tts-tip">절을 누르면 그 절부터 · 0.7x~2.0x</span>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 
-<script src="./config.js?v=3"></script>
-<script src="./js/data.js?v=3"></script>
-<script src="./js/bible.js?v=3"></script>
-<script src="./js/bible-tools.js?v=3"></script>
-<script src="./js/app.js?v=3"></script>
+<script src="./config.js?v=4"></script>
+<script src="./js/data.js?v=4"></script>
+<script src="./js/bible.js?v=4"></script>
+<script src="./js/bible-tools.js?v=4"></script>
+<script src="./js/app.js?v=4"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {
@@ -885,7 +967,5 @@ if ('serviceWorker' in navigator) {
   });
 }
 </script>
-</body>
-</html>
 </body>
 </html>
