@@ -56,7 +56,16 @@
 - 이미 저장돼 있으면(재방문·오프라인) `autoInstall()` 은 즉시 끝나고 진행 표시도 나타나지 않으며, 네트워크 요청 없이 IndexedDB·Cache Storage 만으로 6종 역본·역본비교·원어사전이 모두 동작합니다.
 - 도중에 꺼졌다 다시 열면 이미 저장된 역본은 건너뛰고 남은 것만 이어서 받습니다.
 - 설정(`⚙`)의 **「📦 성경 6종 · 원어사전 저장」** 카드: 상태(`자동 저장 중… n%` / `저장 완료 · 6종 역본 · 원어사전 · 약 57 MB (저장일)` / `미저장`), 진행률 바, `[📦 지금 다시 저장]`, `[🗑 오프라인 저장 비우기]`.
-- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v4`와 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다.
+- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v5`와 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다.
+
+## 🎧 듣는 동안 화면 꺼짐 방지 (v5)
+
+Web Speech API 낭독은 브라우저가 '미디어 재생'으로 보지 않아 폰 화면이 그대로 잠깁니다. 그래서 듣는 동안 화면을 깨워 둡니다.
+
+- **Screen Wake Lock** — ▶ 재생이 시작되면 `navigator.wakeLock.request('screen')`으로 화면을 깨워 두고, ⏸ 일시정지 · ⏹ 정지 · ✕ 닫기 · 장 이동 · `pagehide`/`beforeunload`에서 `release()`합니다. 탭이 가려지면 브라우저가 스스로 놓아 버리므로, `visibilitychange`로 화면에 돌아왔을 때 아직 재생 중이면 다시 잡습니다(자동 다음 장도 새 장에서 다시 잡음).
+- **Media Session + 무음 오디오(보강)** — 잠금 화면·알림창에 `창세기 1장 1절 / 개역개정 · 나의성경`이 뜨고 재생·일시정지·이전 절·다음 절·정지가 그 자리에서 동작합니다. 0.1초짜리 무음 WAV를 루프로 재생해 브라우저·OS가 재생 중임을 알게 합니다. 실패해도 낭독에는 영향이 없도록 각각 독립 `try/catch`로 처리합니다.
+- wakeLock을 지원하지 않는 브라우저(구형·일부 인앱 브라우저)에서는 조용히 지나가고 낭독·화면은 그대로 동작합니다. 진단용 손잡이: `SEOJAE.Bible.tts.wake()` (supported·held·reqs·rels·mediaSession·silent).
+- 배속·자동 다음 장 등 기존 듣기 기능은 v4와 같습니다.
 
 ## 원어 자료 출처
 
@@ -76,7 +85,7 @@ js/data.js   자료층 — IndexedDB(my-bible-offline-v1) · data/versions/ 배�
 js/bible.js  성경·원어 화면 (본문·원어 분해 시트·목차 검색·원어사전 검색·상세·역본비교·형광펜·노트·스와이프·🎧 듣기 TTS·첫 화면 시작 위치)
 js/bible-tools.js  ☰ 기능 모음 바텀시트 (히스토리·북마크·형광펜만·마이노트·이어읽기·성경읽기표·주기도문·사도신경)
 js/app.js    껍데기 (뒤로가기 히스토리·테마·최상단 이동·설정[첫 화면 시작 위치 포함]·자동 저장 진행 표시·시작)
-sw.js        서비스 워커(껍데기 캐시 my-bible-v4 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용)
+sw.js        서비스 워커(껍데기 캐시 my-bible-v5 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용)
 data/        meta.json · strongs.json(원어사전 14,290항목) · morph-ko.json(문법 해설) · strong-verses.json(스트롱→사용 구절 색인) · orig/(권별 원어 분해) · krv/(권별 개역한글) · versions/(성경 5종 JSON)
 manifest.json / icons/  설치 아이콘(성경책 위 십자가)
 ```
