@@ -55,6 +55,12 @@
   };
   function newVerState() { return { state: 'idle', data: null, p: null }; }
 
+  // v6: 기존 사용자 폰(localStorage)에 남은 개역한글(krv)·이전 위치가 앱을 열 때마다 기본으로 뜨지 않도록,
+  //     이 판(v6)을 처음 여는 기기에서 딱 한 번 개역개정(gkj) · 창세기(Gen) · 1장으로 되돌린다.
+  if (!PLSget('v6.defaultGkj', false)) {
+    PLSset('bib.ver', 'gkj'); PLSset('bib.book', 'Gen'); PLSset('bib.ch', 1); PLSset('v6.defaultGkj', true);
+  }
+
   var B = {
     meta: null, metaP: null,
     strong: null, smap: null, strongP: null, sidx: null,
@@ -402,7 +408,20 @@
       s.data = norm;
       s.state = norm ? 'ok' : 'none';
       s.p = null;
-    }).catch(function () { s.data = null; s.state = 'none'; s.p = null; });
+      if (norm) s.retried = false;
+    }).catch(function () {
+      s.data = null; s.state = 'none'; s.p = null;
+      // v6: 한 번 실패했다고 개역한글로 내려앉지 않도록 잠시 뒤 한 번 더 자동 재시도
+      if (!s.retried) {
+        s.retried = true;
+        setTimeout(function () {
+          if (s.state === 'none' && B.ver === v) {
+            s.state = 'idle';
+            tryVer(v).then(function () { if (B.started) { if (effVer() === v) renderAll(); else renderVerBar(); } });
+          }
+        }, 1500);
+      }
+    });
     return s.p;
   }
   function verData(v) { var s = B.vs[v]; return (s && s.state === 'ok') ? s.data : null; }

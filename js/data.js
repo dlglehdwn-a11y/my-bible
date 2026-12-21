@@ -220,13 +220,20 @@
     if (!v) return Promise.reject(new Error('알 수 없는 역본: ' + key));
     inflight[key] = offGetVersion(key).then(function (obj) {
       if (obj) return obj;
-      return fetch(v.url).then(function (r) {
-        if (!r.ok) throw new Error(v.label + ' 자료를 받지 못했습니다 (' + r.status + ')');
-        return r.text();
-      }).then(function (text) {
-        var parsed;
-        try { parsed = JSON.parse(text); } catch (e) { throw new Error(v.label + ' 자료 형식이 올바르지 않습니다'); }
-        if (!validVersion(parsed)) throw new Error(v.label + ' 자료가 온전하지 않습니다');
+      function download(opt) {
+        return fetch(v.url, opt).then(function (r) {
+          if (!r.ok) throw new Error(v.label + ' 자료를 받지 못했습니다 (' + r.status + ')');
+          return r.text();
+        }).then(function (text) {
+          var parsed;
+          try { parsed = JSON.parse(text); } catch (e) { throw new Error(v.label + ' 자료 형식이 올바르지 않습니다'); }
+          if (!validVersion(parsed)) throw new Error(v.label + ' 자료가 온전하지 않습니다');
+          return { parsed: parsed, text: text };
+        });
+      }
+      // v6: ./data/versions/*.json 받기가 한 번 실패하면 캐시를 건너뛰고({ cache: 'reload' }) 1회 자동 재시도
+      return download().catch(function () { return download({ cache: 'reload' }); }).then(function (out) {
+        var parsed = out.parsed, text = out.text;
         var rec = { key: key, name: v.label, text: text, bytes: byteLen(text), savedAt: Date.now() };
         return offPut(OFF_V, rec).then(function () {
           offMem[key] = parsed; offAvail = true;
