@@ -1,4 +1,4 @@
-/* 나의성경 — 📖 성경·원어 화면 (v4: 🎧 듣기 TTS · 첫 화면 시작 위치)
+/* 나의성경 — 📖 성경·원어 화면 (v5: 🎧 듣기 TTS · 첫 화면 시작 위치 · 듣는 동안 화면 꺼짐 방지)
  *  - 성경 본문 역본 6종: 개역개정(기본 최우선) · 표준새번역 · 현대어성경 · 현대인의성경 · 우리말성경 — 드라이브 비공개 / 개역한글 — 내장(공개 도메인)
  *  - 상단 역본 배지 → 역본 선택(6종 자유 전환). 기본 최우선은 개역개정.
  *  - 절 클릭: 선택 하이라이트 + 컴팩트 하단 액션 시트(형광펜 6색·지우개 / 북마크·복사·노트 / 역본비교·원어사전·취소)
@@ -1588,6 +1588,161 @@
     });
   }
 
+  // ══════════ 🌙 듣기 중 화면 꺼짐 방지 — Screen Wake Lock · Media Session (v5) ══════════
+  //  · 듣기는 Web Speech API라 브라우저가 '재생 중'으로 보지 않아 화면 잠금이 그대로 걸린다.
+  //    그래서 ① Screen Wake Lock API로 화면을 깨워 둔 채 유지하고,
+  //          ② Media Session(잠금 화면 컨트롤·백그라운드 유지)과 아주 짧은 무음 오디오를 곁들인다.
+  //  · Wake Lock은 탭이 가려지면 브라우저가 스스로 놓아 버린다 — 화면으로 돌아오면 다시 잡는다.
+  //  · 두 보강책은 모두 독립 try/catch — 하나가 실패해도 낭독은 조금도 영향받지 않는다.
+  //  · Wake Lock이 없는 구형 브라우저에서는 조용히 지나간다(낭독·화면은 그대로 동작).
+  var WAKE = {
+    held: null,      // 지금 쥐고 있는 WakeLockSentinel
+    want: false,     // 듣기 재생 중이라 화면을 깨워 둬야 하는 상태
+    pending: null,   // 요청이 아직 처리 중
+    error: '',       // 마지막 요청 실패 사유(진단용)
+    reqs: 0, rels: 0 // 요청·해제 횟수(검증용)
+  };
+  var MSESS = { audio: null, meta: false, handlers: false, error: '', plays: 0 };
+  // 0.1초짜리 무음 WAV(8kHz·8bit·모노) — 소리는 없지만 브라우저·OS가 '재생 중'으로 알아본다
+  var SILENT_WAV = 'data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==';
+
+  function wakePlaying() { return !!(TTS.active && TTS.state === 'playing'); }
+  function wakeSupported() {
+    try { return !!(navigator.wakeLock && typeof navigator.wakeLock.request === 'function'); } catch (e) { return false; }
+  }
+  // 화면 깨움 잡기 — 이미 쥐고 있거나 요청 중이면 그대로 둔다
+  function wakeRequest() {
+    WAKE.want = true;
+    if (!wakeSupported()) return;
+    if (WAKE.held || WAKE.pending) return;
+    if (document.visibilityState !== 'visible') return;   // 안 보이는 화면에는 브라우저가 안 준다
+    WAKE.reqs += 1;
+    try {
+      WAKE.pending = navigator.wakeLock.request('screen').then(function (sentinel) {
+        WAKE.pending = null;
+        WAKE.held = sentinel;
+        WAKE.error = '';
+        try {
+          sentinel.addEventListener('release', function () {
+            if (WAKE.held === sentinel) WAKE.held = null;  // 브라우저가 놓은 것(탭 가림·배터리 절약)
+          });
+        } catch (e) {}
+        if (!WAKE.want) wakeRelease();                     // 요청 중에 듣기가 끝났으면 바로 놓는다
+      }).catch(function (e) {
+        WAKE.pending = null;
+        WAKE.held = null;
+        WAKE.error = String((e && (e.name || e.message)) || e || 'request-failed');
+      });
+    } catch (e) {
+      WAKE.pending = null;
+      WAKE.error = String((e && (e.name || e.message)) || e || 'request-threw');
+    }
+  }
+  // 화면 깨움 놓기 — 일시정지·정지·닫기·장 이동·앱을 떠날 때
+  function wakeRelease() {
+    WAKE.want = false;
+    var s = WAKE.held;
+    WAKE.held = null;
+    if (!s) return;
+    WAKE.rels += 1;
+    try { var p = s.release(); if (p && p.catch) p.catch(function () {}); } catch (e) {}
+  }
+  // 지금 상태에 맞춰 잡거나 놓는다 — 재생 중이고 화면이 보이면 잡고, 아니면 놓는다
+  function wakeSync() {
+    if (wakePlaying() && document.visibilityState === 'visible') wakeRequest();
+    else wakeRelease();
+  }
+  // 화면으로 돌아왔다 — 백그라운드에서 브라우저가 놓아 버린 Wake Lock을 아직 재생 중이면 다시 잡는다
+  function wakeOnVisible() {
+    if (document.visibilityState === 'visible' && wakePlaying()) wakeRequest();
+  }
+
+  // ── Media Session — 잠금 화면·알림창 컨트롤, 백그라운드 유지 가능성 ──
+  function msessSupported() {
+    try { return !!(navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function'); } catch (e) { return false; }
+  }
+  function msessHandlers() {
+    if (MSESS.handlers || !msessSupported()) return;
+    MSESS.handlers = true;
+    var set = function (name, fn) { try { navigator.mediaSession.setActionHandler(name, fn); } catch (e) {} };
+    set('play', function () { try { ttsResume(); } catch (e) {} });
+    set('pause', function () { try { ttsPause(); } catch (e) {} });
+    set('previoustrack', function () { try { ttsStep(-1); } catch (e) {} });
+    set('nexttrack', function () { try { ttsStep(1); } catch (e) {} });
+    set('seekbackward', function () { try { ttsStep(-1); } catch (e) {} });
+    set('seekforward', function () { try { ttsStep(1); } catch (e) {} });
+    set('stop', function () { try { ttsStop(true); } catch (e) {} });
+  }
+  // 잠금 화면에 지금 읽는 곳(책·장·절·역본)을 보여 준다
+  function msessMeta() {
+    try {
+      if (!msessSupported() || typeof window.MediaMetadata !== 'function') return;
+      msessHandlers();
+      var b = bookOf(TTS.book);
+      var yek = [
+        { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+        { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' }
+      ];
+      navigator.mediaSession.metadata = new window.MediaMetadata({
+        title: (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장 ' + TTS.verse + '절',
+        artist: verLabel(effVer()) + ' · 나의성경',
+        album: '나의성경 — 듣기',
+        artwork: yek
+      });
+      MSESS.meta = true;
+    } catch (e) { MSESS.error = String((e && (e.name || e.message)) || e || 'metadata'); }
+  }
+  function msessState(on) {
+    try {
+      if (!msessSupported()) return;
+      navigator.mediaSession.playbackState = on ? 'playing' : (TTS.active ? 'paused' : 'none');
+    } catch (e) {}
+  }
+  // ── 아주 짧은 무음 오디오(루프) — 브라우저가 '재생 중'임을 알게 한다(실패해도 낭독은 그대로) ──
+  function silentEl() {
+    if (MSESS.audio) return MSESS.audio;
+    try {
+      var a = document.createElement('audio');
+      a.id = 'ttsSilent';
+      a.loop = true;
+      a.preload = 'auto';
+      a.setAttribute('playsinline', '');
+      a.setAttribute('aria-hidden', 'true');
+      a.style.display = 'none';
+      a.src = SILENT_WAV;
+      (document.body || document.documentElement).appendChild(a);
+      MSESS.audio = a;
+    } catch (e) { MSESS.audio = null; MSESS.error = String((e && (e.name || e.message)) || e || 'audio'); }
+    return MSESS.audio;
+  }
+  function silentPlay() {
+    try {
+      var a = silentEl(); if (!a) return;
+      a.muted = false; a.volume = 1;
+      var p = a.play();
+      if (p && p.catch) p.catch(function (e) { MSESS.error = String((e && (e.name || e.message)) || e || 'play-rejected'); });
+      MSESS.plays = (MSESS.plays || 0) + 1;
+    } catch (e) { MSESS.error = String((e && (e.name || e.message)) || e || 'play-threw'); }
+  }
+  function silentStop() {
+    try { var a = MSESS.audio; if (!a) return; a.pause(); try { a.currentTime = 0; } catch (e) {} } catch (e) {}
+  }
+  // 재생 상태가 바뀔 때마다 한 번에 맞춘다 — 배속 재생·일시정지·정지 어디서 불려도 안전
+  function listeningSync() {
+    try { wakeSync(); } catch (e) {}
+    try { if (wakePlaying()) { msessHandlers(); msessMeta(); msessState(true); silentPlay(); } else { msessState(false); silentStop(); } } catch (e) {}
+  }
+  // 검증·진단용 손잡이
+  function listeningState() {
+    return {
+      supported: wakeSupported(), held: !!WAKE.held, want: WAKE.want, pending: !!WAKE.pending,
+      error: WAKE.error, reqs: WAKE.reqs, rels: WAKE.rels,
+      visible: document.visibilityState,
+      mediaSession: msessSupported(), meta: MSESS.meta, msessError: MSESS.error,
+      silent: !!(MSESS.audio && !MSESS.audio.paused), silentPlays: MSESS.plays || 0
+    };
+  }
+
   // ══════════ 🎧 듣기 — TTS 오디오 플레이어 (v4) ══════════
   //  · 상단 🎧 버튼(한 번 누르면 켜기/끄기): 지금 장을 선택된 역본(effVer)으로 1절부터 낭독.
   //    절 메뉴가 열려 있으면(절을 골라 둔 상태) 그 절부터, 절 메뉴의 [🎧 여기서 듣기]로도 시작.
@@ -1693,6 +1848,7 @@
     ttsClearTimer(); ttsCancelSpeech();
     TTS.book = B.book; TTS.ch = B.ch; TTS.verse = v; TTS.state = 'playing';
     ttsPaintNow(); ttsPaintBar();
+    listeningSync();                                          // v5: 화면 꺼짐 방지·잠금 화면 표시 맞추기
     var vt = verseTextFor(B.book, B.ch, v);
     var text = (vt && vt.text != null) ? String(vt.text).trim() : '';
     var key = B.book + ':' + B.ch, skip = false;
@@ -1751,6 +1907,7 @@
     var cc = chapterCount(book);
     ch = Math.max(1, Math.min(cc || 1, ch || 1));
     TTS._nav = true;
+    try { wakeRelease(); } catch (e) {}                         // v5: 장을 옮기는 동안은 화면 깨움을 놓고, 새 장에서 다시 잡는다
     if (ACT.open) hideAct();
     B.book = book; B.ch = ch;
     PLSset('bib.book', book); PLSset('bib.ch', ch);
@@ -1786,6 +1943,7 @@
     if (!TTS.active || TTS.state !== 'playing') return;
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
     TTS.state = 'paused'; ttsPaintBar();
+    listeningSync();                                            // v5: 일시정지 — 화면 깨움 해제
   }
   function ttsResume() {
     if (!TTS.active || TTS.state === 'playing') return;
@@ -1797,6 +1955,7 @@
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
     TTS.active = false; TTS.state = 'idle'; TTS.spanKey = '';
     ttsPaintNow(); ttsPaintBar();
+    listeningSync();                                            // v5: 정지·✕ 닫기 — 화면 깨움 해제·잠금 화면 정리
     if (!silent) toast('듣기를 멈췄습니다');
   }
   function ttsToggle() {
@@ -1842,7 +2001,12 @@
     TTS.auto = !!on; PLSset('tts.auto', TTS.auto);
     toast(TTS.auto ? '자동 다음 장 켜짐' : '자동 다음 장 꺼짐');
   }
-  function ttsCleanup() { TTS.gen++; ttsClearTimer(); ttsCancelSpeech(); }
+  function ttsCleanup() {
+    TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
+    try { wakeRelease(); } catch (e) {}                         // v5: pagehide·beforeunload — 화면 깨움·무음 오디오 정리
+    try { silentStop(); } catch (e) {}
+    try { if (msessSupported()) navigator.mediaSession.playbackState = 'none'; } catch (e) {}
+  }
   // 다른 장·책으로 옮겨 가면 듣기를 안전하게 멈춘다(자동 다음 장 이동 TTS._nav는 except)
   function ttsOnLocationChange(book, ch) {
     if (!TTS.active || TTS._nav) return;
@@ -1867,6 +2031,7 @@
       afterCloseAct(function () { if (TTS.active) ttsStop(true); ttsStart(sv); });
     };
     try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
+    try { document.addEventListener('visibilitychange', wakeOnVisible); } catch (e) {}   // v5: 화면으로 돌아오면 다시 깨워 둔다
     ttsPaintBar();
   }
 
@@ -2126,6 +2291,7 @@
       toggle: ttsToggle, start: function (v) { ttsStart(v || 1); }, stop: function () { ttsStop(true); },
       play: ttsTogglePlay, pause: ttsPause, resume: ttsResume, step: ttsStep,
       setRate: function (r) { ttsSetRate(r, true); }, stepRate: ttsStepRate, cycleRate: ttsCycleRate, setAuto: ttsSetAuto,
+      wake: listeningState,
       state: function () {
         return { active: TTS.active, state: TTS.state, book: TTS.book, ch: TTS.ch, verse: TTS.verse, rate: TTS.rate, auto: TTS.auto,
           supported: ttsSupported(), voice: (ttsPickVoice() || {}).name || null, voices: ttsVoices().length };
@@ -2146,6 +2312,7 @@
         toc: !$('#bibToc').hidden, bm: Object.keys(B.bm).length,
         occ: !$('#bibOcc').hidden, occId: OCC.id, occN: OCC.list.length, sv: !!B.sv,
         ttsActive: TTS.active, ttsState: TTS.state, ttsVerse: TTS.verse, ttsRate: TTS.rate, ttsAuto: TTS.auto,
+        wakeHeld: !!WAKE.held, wakeSupported: wakeSupported(),
         startMode: startPref().mode };
     },
     _LS: B
