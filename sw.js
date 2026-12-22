@@ -1,5 +1,6 @@
-/* 나의성경 — 서비스 워커 (v6)
- * - VERSION('my-bible-v6') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
+/* 나의성경 — 서비스 워커 (v7)
+ * - VERSION('my-bible-v7') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
+ * - v7: AI 음성 스트리밍 audio/ 는 앱 캐시에 넣지 않는다(요청을 그대로 통과 — 브라우저가 Range 로 직접 받는다)
  * - DATA_CACHE('my-bible-data-v2') 캐시: 자동 저장 데이터 —
  *     개역한글 66권(data/krv/*.json) · 원어분해 66권(data/orig/*.json) ·
  *     원어사전(data/strongs.json) · 문법해설(data/morph-ko.json) · 사용 구절 색인(data/strong-verses.json)
@@ -16,7 +17,7 @@
  *   오프라인 패키지 데이터 캐시(DATA_CACHE)는 판을 올려도 보존한다 — 껍데기만 새로 받는다.
  * - index.html: controllerchange가 오면 한 번 새로고침해 새 판을 바로 보여 준다.
  */
-const VERSION = 'my-bible-v6';
+const VERSION = 'my-bible-v7';
 // v1 (2026-12-20): 교회 사역 서재에서 성경·원어를 독립 PWA 「나의성경」으로 분리 구축
 // 2026-12-20: 절 다중 선택 · 원어사전 업그레이드(사용 구절·어원·내용복사) · 뒤로가기(모달·장 이동) 기록 추가
 // v2 (2026-12-20): 오프라인 패키지 — IndexedDB(my-bible-offline-v1) + DATA_CACHE(my-bible-data-v2) 일괄 프리캐시
@@ -25,6 +26,7 @@ const VERSION = 'my-bible-v6';
 // v5 (2026-12-21): 듣는 동안 화면이 꺼지지 않게 — Screen Wake Lock(재생 중 잡기·일시정지/정지/장 이동/화면 떠남에 놓기·화면 복귀 시 다시 잡기) + Media Session(잠금 화면 컨트롤·무음 오디오)
 // v5b (2026-12-21): 같은 판 안에서 고친 껍데기(js/bible.js)가 확실히 새로 받아지도록 이 파일 내용을 바꿔 새 워커 설치를 일으킨다 — 듣기 시작 즉시 화면 깨움 요청(절 메뉴에서 시작해도 바로)
 // v6 (2026-12-21): 기존 사용자 폰에 남은 개역한글(krv)·이전 위치를 한 번 되돌려 첫 화면을 개역개정 창세기 1장으로 (localStorage 마이그레이션) · 역본 자료 받기 실패 시 {cache:'reload'} 1회 자동 재시도 · tryVer 실패 시 1.5초 뒤 1회 자동 재시도
+// v7 (2026-12-22): 🎧 AI 음성 스트리밍 — 개역개정 신약 260장 MP3(audio/)를 <audio>로 재생(Media Session·백그라운드), 오프라인·구약·타 역본은 기기 음성 자동 전환. audio/ MP3는 앱 캐시에 넣지 않는다.
 const DATA_CACHE = 'my-bible-data-v2';
 const BOOKS = [
   'Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch',
@@ -51,11 +53,11 @@ function dataUrls(kind) {
 const SHELL = [
   './',
   './index.html',
-  './config.js?v=6',
-  './js/data.js?v=6',
-  './js/bible.js?v=6',
-  './js/bible-tools.js?v=6',
-  './js/app.js?v=6',
+  './config.js?v=7',
+  './js/data.js?v=7',
+  './js/bible.js?v=7',
+  './js/bible-tools.js?v=7',
+  './js/app.js?v=7',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
@@ -185,6 +187,9 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
+
+  // AI 음성 스트리밍(audio/) — 장별 MP3는 앱 캐시에 절대 넣지 않는다(앱 용량 60~70MB 유지). 요청을 그대로 통과시켜 브라우저가 Range 로 직접 받는다
+  if (/\/audio(\/|$)/.test(url.pathname)) return;
 
   // 성경 5종 자동 저장 자료(data/versions/) — IndexedDB 에 저장되므로 SW 캐시에 중복 보관하지 않는다(브라우저가 직접 받는다)
   if (url.pathname.indexOf('/data/versions/') >= 0) return;

@@ -1,4 +1,4 @@
-/* 나의성경 — 📖 성경·원어 화면 (v5: 🎧 듣기 TTS · 첫 화면 시작 위치 · 듣는 동안 화면 꺼짐 방지)
+/* 나의성경 — 📖 성경·원어 화면 (v7: 개역개정 신약 AI 음성 스트리밍 · 오프라인/구약/타 역본은 기기 TTS 자동 전환)
  *  - 성경 본문 역본 6종: 개역개정(기본 최우선) · 표준새번역 · 현대어성경 · 현대인의성경 · 우리말성경 — 드라이브 비공개 / 개역한글 — 내장(공개 도메인)
  *  - 상단 역본 배지 → 역본 선택(6종 자유 전환). 기본 최우선은 개역개정.
  *  - 절 클릭: 선택 하이라이트 + 컴팩트 하단 액션 시트(형광펜 6색·지우개 / 북마크·복사·노트 / 역본비교·원어사전·취소)
@@ -1686,11 +1686,38 @@
     var set = function (name, fn) { try { navigator.mediaSession.setActionHandler(name, fn); } catch (e) {} };
     set('play', function () { try { ttsResume(); } catch (e) {} });
     set('pause', function () { try { ttsPause(); } catch (e) {} });
-    set('previoustrack', function () { try { ttsStep(-1); } catch (e) {} });
-    set('nexttrack', function () { try { ttsStep(1); } catch (e) {} });
-    set('seekbackward', function () { try { ttsStep(-1); } catch (e) {} });
-    set('seekforward', function () { try { ttsStep(1); } catch (e) {} });
+    set('previoustrack', function () { try { ttsTrackStep(-1); } catch (e) {} });
+    set('nexttrack', function () { try { ttsTrackStep(1); } catch (e) {} });
+    set('seekbackward', function (d) { try { ttsSeekStep(-1, d); } catch (e) {} });
+    set('seekforward', function (d) { try { ttsSeekStep(1, d); } catch (e) {} });
+    set('seekto', function (d) { try { if (TTS.mode === 'ai' && d && typeof d.seekTime === 'number') streamSeek(d.seekTime); } catch (e) {} });
     set('stop', function () { try { ttsStop(true); } catch (e) {} });
+  }
+  // 잠금 화면 ⏭/⏮ — AI 장별 트랙은 앞·뒤 장으로, 기기 음성은 앞·뒤 절로
+  function ttsTrackStep(d) {
+    if (!TTS.active) return;
+    if (TTS.mode === 'ai') {
+      var nx = neighborChapter(d);
+      if (nx) ttsGoto(nx.b, nx.c, 1); else toast(d > 0 ? '마지막 장입니다' : '첫 장입니다');
+      return;
+    }
+    ttsStep(d);
+  }
+  // 잠금 화면 ±15초 — AI 음성은 시간 이동, 기기 음성은 절 이동
+  function ttsSeekStep(d, detail) {
+    if (!TTS.active) return;
+    if (TTS.mode === 'ai') { streamSeekBy(d * ((detail && detail.seekOffset) || 15)); return; }
+    ttsStep(d);
+  }
+  // 잠금 화면 재생 위치 표시(AI 음성) — duration · playbackRate · position
+  function msessPosition() {
+    try {
+      if (!msessSupported() || typeof navigator.mediaSession.setPositionState !== 'function') return;
+      if (TTS.mode !== 'ai') return;
+      var a = STREAM.audio;
+      if (!a || !isFinite(a.duration) || a.duration <= 0) return;
+      navigator.mediaSession.setPositionState({ duration: a.duration, playbackRate: a.playbackRate || TTS.rate, position: Math.min(Math.max(0, a.currentTime || 0), a.duration) });
+    } catch (e) {}
   }
   // 잠금 화면에 지금 읽는 곳(책·장·절·역본)을 보여 준다
   function msessMeta() {
@@ -1702,12 +1729,23 @@
         { src: './icons/icon-192.png', sizes: '192x192', type: 'image/png' },
         { src: './icons/icon-512.png', sizes: '512x512', type: 'image/png' }
       ];
-      navigator.mediaSession.metadata = new window.MediaMetadata({
-        title: (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장 ' + TTS.verse + '절',
-        artist: verLabel(effVer()) + ' · 나의성경',
-        album: '나의성경 — 듣기',
-        artwork: yek
-      });
+      var md;
+      if (TTS.mode === 'ai') {
+        md = {
+          title: (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장',
+          artist: '나의성경 · 개역개정',
+          album: '신약 AI 음성 낭독',
+          artwork: yek
+        };
+      } else {
+        md = {
+          title: (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장 ' + TTS.verse + '절',
+          artist: verLabel(effVer()) + ' · 나의성경',
+          album: '나의성경 — 듣기',
+          artwork: yek
+        };
+      }
+      navigator.mediaSession.metadata = new window.MediaMetadata(md);
       MSESS.meta = true;
     } catch (e) { MSESS.error = String((e && (e.name || e.message)) || e || 'metadata'); }
   }
@@ -1749,7 +1787,12 @@
   // 재생 상태가 바뀔 때마다 한 번에 맞춘다 — 배속 재생·일시정지·정지 어디서 불려도 안전
   function listeningSync() {
     try { wakeSync(); } catch (e) {}
-    try { if (wakePlaying()) { msessHandlers(); msessMeta(); msessState(true); silentPlay(); } else { msessState(false); silentStop(); } } catch (e) {}
+    try {
+      if (wakePlaying()) {
+        msessHandlers(); msessMeta(); msessState(true);
+        if (TTS.mode === 'ai') silentStop(); else silentPlay();   // v7: AI 음성은 진짜 <audio>가 재생 중 — 무음 루프는 필요 없다
+      } else { msessState(false); silentStop(); }
+    } catch (e) {}
   }
   // 검증·진단용 손잡이
   function listeningState() {
@@ -1762,18 +1805,287 @@
     };
   }
 
-  // ══════════ 🎧 듣기 — TTS 오디오 플레이어 (v4) ══════════
+  // ══════════ 🎧 AI 음성 스트리밍 — edge-tts 장별 MP3 (v7) ══════════
+  //  · 개역개정(gkj) + 신약(Mat~Rev) + 온라인일 때만 ./audio/manifest.json 의 장별 MP3를 <audio>로 스트리밍한다.
+  //    (GitHub Pages 같은 출처: https://dlglehdwn-a11y.github.io/my-bible/audio/ — 서비스 워커 앱 캐시에는 넣지 않는다)
+  //  · 스트리밍이 불가(오프라인 · 구약 · 타 역본 · 매니페스트/오디오 실패)하면 즉시 기기 내장 TTS(speechSynthesis)로 넘어간다.
+  //  · manifest.json: 책별 chapters[{ch,file,dur,bytes,verses,vs[]}], vs[n] = n+1절 시작 시각(초)
+  //    → 장별 MP3에서도 절 강조·절 이동·'여기서 듣기'를 그대로 쓸 수 있다.
+  //  · Media Session: 제목 "마태복음 1장" · 아티스트 "나의성경 · 개역개정" · 잠금 화면 컨트롤(play/pause/prev/next/seekto/seek±15초).
+  var AUDIO_BASE = './audio/';
+  var NT_BOOKS = ['Mat', 'Mrk', 'Luk', 'Jhn', 'Act', 'Rom', '1Co', '2Co', 'Gal', 'Eph', 'Php', 'Col', '1Th', '2Th', '1Ti', '2Ti', 'Tit', 'Phm', 'Heb', 'Jas', '1Pe', '2Pe', '1Jn', '2Jn', '3Jn', 'Jud', 'Rev'];
+  var STREAM = {
+    manifest: null, manifestP: null, manifestTried: 0, manifestErr: '',
+    audio: null, entry: null, book: '', ch: 0,
+    pendingSeek: null, errKey: '', lastPosAt: 0
+  };
+
+  function streamManifest(force) {
+    if (STREAM.manifest && !force) return Promise.resolve(STREAM.manifest);
+    if (STREAM.manifestP) return STREAM.manifestP;
+    STREAM.manifestTried = Date.now();
+    var ctrl = null, to = null;
+    try {
+      if (typeof AbortController !== 'undefined') {
+        ctrl = new AbortController();
+        to = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 6000);
+      }
+    } catch (e) {}
+    var opts = { cache: 'no-store' };
+    if (ctrl) opts.signal = ctrl.signal;
+    STREAM.manifestP = fetch(AUDIO_BASE + 'manifest.json', opts)
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (mf) {
+        if (to) clearTimeout(to);
+        STREAM.manifestP = null;
+        if (!mf || !mf.books) throw new Error('bad manifest');
+        STREAM.manifest = mf; STREAM.manifestErr = '';
+        return mf;
+      })
+      .catch(function (e) {
+        if (to) clearTimeout(to);
+        STREAM.manifestP = null;
+        STREAM.manifestErr = String((e && (e.name || e.message)) || e || 'manifest');
+        throw e;
+      });
+    return STREAM.manifestP;
+  }
+  function streamEntrySync(book, ch) {
+    if (effVer() !== 'gkj' || NT_BOOKS.indexOf(book) < 0) return null;
+    try { if (navigator.onLine === false) return null; } catch (e) {}
+    var mf = STREAM.manifest;
+    if (!mf || !mf.books) return null;
+    var b = mf.books[book];
+    if (!b || !b.chapters) return null;
+    var e = b.chapters[ch - 1];
+    if (!e || e.ch !== ch) { e = null; for (var i = 0; i < b.chapters.length; i++) if (b.chapters[i].ch === ch) { e = b.chapters[i]; break; } }
+    return (e && e.file) ? e : null;
+  }
+  // 스트리밍 가능하면 cb(entry) — 매니페스트가 이미 있으면 곧바로(동기로) 불러 iOS 사용자 눌림 안에서 play() 되게 한다
+  function streamResolve(book, ch, cb) {
+    var e = streamEntrySync(book, ch);
+    if (e) { cb(e); return; }
+    try { if (navigator.onLine === false) { cb(null); return; } } catch (e2) {}
+    if (effVer() !== 'gkj' || NT_BOOKS.indexOf(book) < 0) { cb(null); return; }
+    if (STREAM.manifest) { cb(null); return; }                        // 매니페스트는 있는데 이 장이 없음
+    if (STREAM.manifestErr && STREAM.manifestTried && (Date.now() - STREAM.manifestTried) < 8000) { cb(null); return; }
+    streamManifest().then(function () { cb(streamEntrySync(book, ch)); }).catch(function () { cb(null); });
+  }
+  function streamPreload() {
+    try { if (navigator.onLine === false || STREAM.manifest || STREAM.manifestP) return; } catch (e) {}
+    streamManifest().catch(function () {});
+  }
+
+  function streamAudioEl() {
+    if (STREAM.audio) return STREAM.audio;
+    try {
+      var a = document.createElement('audio');
+      a.id = 'ttsAudio';
+      a.preload = 'auto';
+      a.setAttribute('playsinline', '');
+      a.setAttribute('aria-hidden', 'true');
+      a.style.display = 'none';
+      (document.body || document.documentElement).appendChild(a);
+      a.addEventListener('loadedmetadata', streamOnMeta);
+      a.addEventListener('timeupdate', streamOnTime);
+      a.addEventListener('ended', streamOnEnded);
+      a.addEventListener('error', streamOnError);
+      a.addEventListener('play', function () {
+        if (TTS.active && TTS.mode === 'ai' && TTS.state !== 'playing') { TTS.state = 'playing'; ttsPaintBar(); listeningSync(); }
+      });
+      a.addEventListener('pause', function () {
+        if (TTS.active && TTS.mode === 'ai' && !a.ended && TTS.state === 'playing') { TTS.state = 'paused'; ttsPaintBar(); listeningSync(); }
+      });
+      STREAM.audio = a;
+    } catch (e) { STREAM.audio = null; }
+    return STREAM.audio;
+  }
+  function streamApplyRate(a) {
+    a = a || STREAM.audio; if (!a) return;
+    try { a.playbackRate = TTS.rate; } catch (e) {}
+    try { a.preservesPitch = true; a.webkitPreservesPitch = true; a.mozPreservesPitch = true; } catch (e) {}
+  }
+  function streamVerseTime(entry, v) {
+    var vs = entry && entry.vs; if (!vs || !vs.length) return 0;
+    var i = Math.max(0, Math.min(vs.length - 1, (v || 1) - 1));
+    if (vs[i] != null) return vs[i];
+    for (var k = i + 1; k < vs.length; k++) if (vs[k] != null) return vs[k];
+    for (var j = i - 1; j >= 0; j--) if (vs[j] != null) return vs[j];
+    return 0;
+  }
+  function streamVerseAt(entry, t) {
+    var vs = entry && entry.vs; if (!vs || !vs.length) return 1;
+    var best = 1;
+    for (var i = 0; i < vs.length; i++) {
+      if (vs[i] == null) continue;
+      if (vs[i] <= t + 0.18) best = i + 1; else break;
+    }
+    return best;
+  }
+  function streamPaintProgress(t, d) {
+    var box = $('#ttsProg'), fill = $('#ttsProgFill');
+    if (!box || !fill) return;
+    var on = TTS.active && TTS.mode === 'ai';
+    box.hidden = !on;
+    if (!on) { fill.style.width = '0%'; return; }
+    if (!isFinite(d) || d <= 0) d = (STREAM.entry && STREAM.entry.dur) || 0;
+    var r = d > 0 ? Math.max(0, Math.min(1, (t || 0) / d)) : 0;
+    fill.style.width = (r * 100).toFixed(2) + '%';
+  }
+  function streamStart(entry, verse) {
+    if (!entry || !entry.file) { deviceStart(verse); return; }
+    var a = streamAudioEl();
+    if (!a) { streamFallback('AI 음성을 재생할 수 없어 기기 음성으로 전환합니다'); return; }
+    TTS.mode = 'ai';
+    TTS.state = 'playing';
+    TTS.gen++; ttsClearTimer(); ttsCancelSpeech();             // 기기 음성이 남아 있으면 끊는다
+    STREAM.entry = entry; STREAM.book = TTS.book; STREAM.ch = TTS.ch;
+    STREAM.errKey = '';
+    var url = AUDIO_BASE + entry.file;
+    var want = streamVerseTime(entry, verse || 1);
+    if (a.getAttribute('data-src') !== url) {
+      try { a.pause(); } catch (e) {}
+      a.setAttribute('data-src', url);
+      a.src = url;
+      try { a.load(); } catch (e) {}
+    }
+    STREAM.pendingSeek = want;
+    try { a.currentTime = want; } catch (e) {}
+    streamApplyRate(a);
+    TTS.verse = Math.max(1, +verse || 1);
+    ttsPaintBar(); ttsPaintNow(); listeningSync();
+    streamPlay(a);
+  }
+  function streamPlay(a) {
+    a = a || STREAM.audio; if (!a) return;
+    var p = null;
+    try { p = a.play(); } catch (e) { streamFallback('AI 음성을 재생할 수 없어 기기 음성으로 전환합니다'); return; }
+    if (p && p.catch) p.catch(function (e) {
+      if (!TTS.active || TTS.mode !== 'ai') return;
+      var n = e && e.name;
+      if (n === 'NotAllowedError') { TTS.state = 'paused'; ttsPaintBar(); toast('한 번 더 누르면 재생됩니다'); }
+      else if (n === 'AbortError') { /* 새 소스로 바뀐 것 — 무시 */ }
+      else { streamFallback('AI 음성을 재생하지 못해 기기 음성으로 전환합니다'); }
+    });
+  }
+  function streamOnMeta() {
+    var a = STREAM.audio; if (!a) return;
+    if (STREAM.pendingSeek != null) {
+      try { if (Math.abs(a.currentTime - STREAM.pendingSeek) > 0.4) a.currentTime = STREAM.pendingSeek; } catch (e) {}
+      STREAM.pendingSeek = null;
+    }
+    streamApplyRate(a);
+    msessPosition();
+  }
+  function streamOnTime() {
+    var a = STREAM.audio;
+    if (!TTS.active || TTS.mode !== 'ai' || !a || !STREAM.entry) return;
+    if (STREAM.book !== TTS.book || STREAM.ch !== TTS.ch) return;
+    STREAM.pendingSeek = null;
+    var t = a.currentTime || 0;
+    var v = streamVerseAt(STREAM.entry, t);
+    if (v !== TTS.verse) { TTS.verse = v; ttsPaintNow(); ttsPaintBar(); }
+    streamPaintProgress(t, a.duration || STREAM.entry.dur);
+    var now = Date.now();
+    if (now - STREAM.lastPosAt > 800) { STREAM.lastPosAt = now; msessPosition(); }
+  }
+  function streamOnEnded() {
+    var a = STREAM.audio;
+    if (!TTS.active || TTS.mode !== 'ai' || !a) return;
+    var arr = chapterArr(TTS.book, TTS.ch) || [];
+    if (arr.length) TTS.verse = arr.length;
+    ttsPaintBar(); ttsPaintNow();
+    if (TTS.auto) {
+      var nx = neighborChapter(1);
+      if (nx) { ttsGoto(nx.b, nx.c, 1); return; }
+      toast('마지막 장까지 다 읽었습니다');
+    } else {
+      toast((bookOf(TTS.book) ? bookOf(TTS.book).ko : TTS.book) + ' ' + TTS.ch + '장을 다 읽었습니다');
+    }
+    ttsStop(true);
+  }
+  function streamOnError() {
+    var a = STREAM.audio; if (!a) return;
+    if (!TTS.active || TTS.mode !== 'ai') return;
+    var key = a.getAttribute('data-src'); if (!key) return;
+    if (STREAM.errKey === key) return;
+    STREAM.errKey = key;
+    streamFallback('AI 음성을 불러오지 못해 기기 음성으로 전환합니다');
+  }
+  function streamSeek(t) {
+    var a = STREAM.audio; if (!a) return;
+    var d = isFinite(a.duration) && a.duration > 0 ? a.duration : ((STREAM.entry && STREAM.entry.dur) || 0);
+    t = Math.max(0, Math.min(d ? Math.max(0, d - 0.05) : (+t || 0), +t || 0));
+    try { a.currentTime = t; } catch (e) {}
+    STREAM.pendingSeek = null;
+    if (STREAM.entry) { TTS.verse = streamVerseAt(STREAM.entry, t); ttsPaintBar(); ttsPaintNow(); }
+    streamPaintProgress(t, d);
+    msessPosition();
+  }
+  function streamSeekBy(delta) {
+    var a = STREAM.audio; if (!a || TTS.mode !== 'ai') return;
+    streamSeek((a.currentTime || 0) + delta);
+  }
+  function streamStepVerse(d) {
+    var entry = STREAM.entry;
+    if (!entry || STREAM.book !== TTS.book || STREAM.ch !== TTS.ch) return;
+    var arr = chapterArr(TTS.book, TTS.ch) || [];
+    var nv = TTS.verse + d;
+    if (nv < 1) {
+      var pv = neighborChapter(-1);
+      if (pv) ttsGoto(pv.b, pv.c, verseCount(pv.b, pv.c) || 1); else toast('첫 절입니다');
+      return;
+    }
+    if (nv > arr.length) {
+      var nx = neighborChapter(1);
+      if (nx) ttsGoto(nx.b, nx.c, 1); else toast('마지막 절입니다');
+      return;
+    }
+    streamSeek(streamVerseTime(entry, nv));
+    TTS.verse = nv; ttsPaintBar(); ttsPaintNow();
+  }
+  function streamStopAudio() {
+    var a = STREAM.audio; if (!a) return;
+    try { a.pause(); } catch (e) {}
+    try { a.removeAttribute('data-src'); a.removeAttribute('src'); a.load(); } catch (e) {}
+    STREAM.entry = null; STREAM.book = ''; STREAM.ch = 0; STREAM.pendingSeek = null;
+    streamPaintProgress(0, 0);
+  }
+  // 스트리밍이 안 되면 지금 읽던 절부터 기기 내장 TTS로 이어 읽는다
+  function streamFallback(msg) {
+    if (!TTS.active) return;
+    var v = TTS.verse || 1;
+    streamStopAudio();
+    TTS.mode = 'device';
+    TTS.state = 'playing';
+    ttsPaintBar(); ttsPaintNow(); listeningSync();
+    if (msg) toast(msg);
+    if (!ttsSupported()) { toast('이 브라우저에서는 듣기를 지원하지 않습니다'); ttsStop(true); return; }
+    var g = TTS.gen;
+    ttsWaitVoices(function () { if (TTS.active && TTS.state === 'playing' && TTS.mode === 'device' && g === TTS.gen) ttsSpeakAt(v); });
+  }
+  function deviceStart(verse) {
+    if (!ttsSupported()) { toast('이 브라우저에서는 듣기를 지원하지 않습니다'); ttsStop(true); return; }
+    TTS.mode = 'device';
+    TTS.state = 'playing';
+    ttsPaintBar(); ttsPaintNow(); listeningSync();
+    var g = TTS.gen;
+    ttsWaitVoices(function () { if (TTS.active && TTS.state === 'playing' && TTS.mode === 'device' && g === TTS.gen) ttsSpeakAt(verse); });
+  }
+
+  // ══════════ 🎧 듣기 — 오디오 플레이어 (v4 기기 TTS · v7 AI 음성 스트리밍) ══════════
   //  · 상단 🎧 버튼(한 번 누르면 켜기/끄기): 지금 장을 선택된 역본(effVer)으로 1절부터 낭독.
   //    절 메뉴가 열려 있으면(절을 골라 둔 상태) 그 절부터, 절 메뉴의 [🎧 여기서 듣기]로도 시작.
-  //  · Web Speech API(window.speechSynthesis · ko-KR)로 한 절씩 차례로 읽고, 읽는 절을 .tts-now로 강조·따라 스크롤.
+  //  · 개역개정 신약 + 온라인이면 AI 음성 스트리밍, 그 밖에는 Web Speech API(window.speechSynthesis · ko-KR)로 한 절씩.
+  //    읽는 절을 .tts-now로 강조·따라 스크롤(두 방식 모두).
   //  · 미니 재생 바: ▶/⏸ · ⏹ · 이전 절/다음 절 · 배속(−/＋ 0.1x씩 0.7~2.0x, 숫자를 누르면 0.8·1.0·1.2·1.5·1.8 순환) · 자동 다음 장(기본 ON)
   //  · 배속·자동 다음 장은 localStorage(mybible.tts.rate · mybible.tts.auto)에 저장해 다음 낭독에도 그대로.
-  //    재생 중 배속을 바꾸면 지금 절부터 새 속도로 바로 다시 읽는다.
+  //    재생 중 배속을 바꾸면 AI 음성은 즉시 playbackRate, 기기 음성은 지금 절부터 새 속도로.
   //  · 한국어 목소리가 없는 환경(헤드리스 등)에서는 안내 토스트를 띄우고, 화면 강조 타이머로 흐름을 이어 간다.
   var TTS_RATES = [0.8, 1.0, 1.2, 1.5, 1.8];
   var TTS_MIN = 0.7, TTS_MAX = 2.0;
   var TTS = {
-    active: false, state: 'idle', book: '', ch: 1, verse: 1,
+    active: false, state: 'idle', mode: '', book: '', ch: 1, verse: 1,
     rate: (function () { var r = +PLSget('tts.rate', 1.0); if (!(r >= TTS_MIN && r <= TTS_MAX)) r = 1.0; return Math.round(r * 10) / 10; })(),
     auto: PLSget('tts.auto', true) !== false,
     gen: 0, timer: null, timerEnd: 0, utt: null,
@@ -1827,10 +2139,20 @@
     ttsPaintBtn();
     bar.hidden = !TTS.active;
     document.body.classList.toggle('tts-on', TTS.active);
-    if (!TTS.active) return;
+    if (!TTS.active) {
+      var pg0 = $('#ttsProg'); if (pg0) pg0.hidden = true;
+      return;
+    }
     var b = bookOf(TTS.book);
     var ref = $('#ttsRef'); if (ref) ref.textContent = (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장 ' + TTS.verse + '절';
     var vr = $('#ttsVer'); if (vr) vr.textContent = verLabel(effVer());
+    var sc = $('#ttsSrc');
+    if (sc) {
+      var sm = TTS.mode === 'ai' ? 'AI 음성' : (TTS.mode === 'device' ? '기기 음성' : '');
+      sc.textContent = sm; sc.hidden = !sm;
+      sc.classList.toggle('ai', TTS.mode === 'ai');
+      sc.title = TTS.mode === 'ai' ? '인터넷으로 내려받는 AI 자연 음성(개역개정 신약)' : (TTS.mode === 'device' ? '기기 내장 음성으로 읽기' : '');
+    }
     var pb = $('#ttsPlay');
     if (pb) {
       pb.textContent = TTS.state === 'playing' ? '⏸' : '▶';
@@ -1839,9 +2161,11 @@
     }
     var rt = $('#ttsRate'); if (rt) rt.textContent = TTS.rate.toFixed(1) + 'x';
     var au = $('#ttsAuto'); if (au) au.checked = !!TTS.auto;
-    var arr = chapterArr(B.book, B.ch) || [];
+    var arr = chapterArr(TTS.book, TTS.ch) || [];
     var pv = $('#ttsPrev'); if (pv) pv.disabled = !(TTS.verse > 1 || neighborChapter(-1));
     var nx = $('#ttsNext'); if (nx) nx.disabled = !(TTS.verse < arr.length || neighborChapter(1));
+    var pg = $('#ttsProg');
+    if (pg) pg.hidden = !(TTS.mode === 'ai');
   }
   function ttsPaintNow() {
     var on = TTS.active && TTS.book === B.book && TTS.ch === B.ch;
@@ -1927,6 +2251,7 @@
     ch = Math.max(1, Math.min(cc || 1, ch || 1));
     TTS._nav = true;
     try { wakeRelease(); } catch (e) {}                         // v5: 장을 옮기는 동안은 화면 깨움을 놓고, 새 장에서 다시 잡는다
+    try { streamStopAudio(); } catch (e) {}                    // v7: 재생 중이던 AI 음성을 멈추고 새 장에서 다시 시작
     if (ACT.open) hideAct();
     B.book = book; B.ch = ch;
     PLSset('bib.book', book); PLSset('bib.ch', ch);
@@ -1938,11 +2263,10 @@
       TTS._nav = false;
       renderAll();
       window.scrollTo(0, 0);
-      if (TTS.active) ttsSpeakAt(verse || 1);
+      if (TTS.active) ttsStart(verse || 1);                    // v7: 다음 장도 엔진(스트리밍/기기 음성)을 골라 이어 읽는다
     }).catch(function () { TTS._nav = false; if (TTS.active) ttsStop(true); });
   }
   function ttsStart(verse) {
-    if (!ttsSupported()) { toast('이 브라우저에서는 듣기를 지원하지 않습니다'); return; }
     if (!chapterArr(B.book, B.ch)) {
       TTS.active = true; TTS.state = 'idle'; ttsPaintBar();
       loadBook(B.book).then(function () { renderAll(); if (TTS.active) ttsStart(verse); }).catch(function () { ttsStop(true); });
@@ -1954,26 +2278,51 @@
     }
     TTS.active = true; TTS.state = 'playing';
     TTS.book = B.book; TTS.ch = B.ch; TTS.verse = Math.max(1, +verse || 1);
+    TTS.mode = '';
     ttsPaintBar();
     listeningSync();                                          // v5: 첫 절 목소리를 기다리는 동안에도 화면을 깨워 둔다
     var v0 = TTS.verse;
-    ttsWaitVoices(function () { if (TTS.active && TTS.state === 'playing') ttsSpeakAt(v0); });
+    streamResolve(B.book, B.ch, function (entry) {            // v7: 개역개정 신약 + 온라인이면 AI 음성 스트리밍, 아니면 기기 음성
+      if (!TTS.active || TTS.state !== 'playing' || TTS.book !== B.book || TTS.ch !== B.ch) return;
+      if (entry) streamStart(entry, v0); else deviceStart(v0);
+    });
   }
   function ttsPause() {
     if (!TTS.active || TTS.state !== 'playing') return;
+    if (TTS.mode === 'ai') {
+      try { if (STREAM.audio) STREAM.audio.pause(); } catch (e) {}
+      TTS.state = 'paused'; ttsPaintBar();
+      listeningSync();                                          // v7: AI 음성 일시정지 — 화면 깨움 해제
+      return;
+    }
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
     TTS.state = 'paused'; ttsPaintBar();
     listeningSync();                                            // v5: 일시정지 — 화면 깨움 해제
   }
   function ttsResume() {
     if (!TTS.active || TTS.state === 'playing') return;
-    TTS.state = 'playing'; ttsPaintBar();
-    ttsSpeakAt(TTS.verse);
+    if (TTS.mode === 'ai') {
+      TTS.state = 'playing'; ttsPaintBar(); listeningSync();
+      var a = STREAM.audio;
+      if (!a || !a.getAttribute('data-src')) {
+        if (a && STREAM.entry) { streamStart(STREAM.entry, TTS.verse); } else { TTS.gen++; ttsStart(TTS.verse); }
+        return;
+      }
+      streamPlay(a);
+      return;
+    }
+    if (TTS.mode === 'device') {
+      TTS.state = 'playing'; ttsPaintBar();
+      ttsSpeakAt(TTS.verse);
+      return;
+    }
+    TTS.gen++; ttsStart(TTS.verse);                             // 아직 엔진을 고르던 중이었으면 다시
   }
   function ttsTogglePlay() { if (!TTS.active) return; if (TTS.state === 'playing') ttsPause(); else ttsResume(); }
   function ttsStop(silent) {
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
-    TTS.active = false; TTS.state = 'idle'; TTS.spanKey = '';
+    streamStopAudio();
+    TTS.active = false; TTS.state = 'idle'; TTS.spanKey = ''; TTS.mode = '';
     ttsPaintNow(); ttsPaintBar();
     listeningSync();                                            // v5: 정지·✕ 닫기 — 화면 깨움 해제·잠금 화면 정리
     if (!silent) toast('듣기를 멈췄습니다');
@@ -1989,6 +2338,8 @@
   }
   function ttsStep(d) {
     if (!TTS.active) return;
+    if (TTS.mode === 'ai') { streamStepVerse(d); return; }     // v7: AI 음성은 절 시작 시각으로 이동
+    if (TTS.mode !== 'device') return;
     var arr = chapterArr(TTS.book, TTS.ch) || [];
     var nv = TTS.verse + d;
     if (nv < 1) {
@@ -2008,7 +2359,12 @@
     r = Math.round(Math.max(TTS_MIN, Math.min(TTS_MAX, +r || 1)) * 10) / 10;
     if (r === TTS.rate) { ttsPaintBar(); return; }
     TTS.rate = r; PLSset('tts.rate', r); ttsPaintBar();
-    if (TTS.active && TTS.state === 'playing') ttsSpeakAt(TTS.verse);   // 재생 중이면 지금 절부터 새 속도로 바로
+    if (TTS.mode === 'ai') {                                    // v7: AI 음성은 playbackRate를 바로 바꾼다
+      streamApplyRate();
+      msessPosition();
+    } else if (TTS.active && TTS.state === 'playing') {
+      ttsSpeakAt(TTS.verse);                                    // 기기 음성은 지금 절부터 새 속도로 바로
+    }
     if (!quiet) toast('배속 ' + r.toFixed(1) + 'x');
   }
   function ttsStepRate(d) { ttsSetRate(TTS.rate + d); }
@@ -2023,6 +2379,7 @@
   }
   function ttsCleanup() {
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
+    try { streamStopAudio(); } catch (e) {}                    // v7: AI 음성 스트리밍 정리
     try { wakeRelease(); } catch (e) {}                         // v5: pagehide·beforeunload — 화면 깨움·무음 오디오 정리
     try { silentStop(); } catch (e) {}
     try { if (msessSupported()) navigator.mediaSession.playbackState = 'none'; } catch (e) {}
@@ -2050,8 +2407,19 @@
       var sv = ACT.v;
       afterCloseAct(function () { if (TTS.active) ttsStop(true); ttsStart(sv); });
     };
+    var pr = $('#ttsProg'); if (pr) pr.onclick = function (ev) {      // v7: AI 음성 진행 막대 — 눌러서 그 위치로
+      if (TTS.mode !== 'ai') return;
+      var rc = pr.getBoundingClientRect(); if (!rc.width) return;
+      var ratio = Math.max(0, Math.min(1, ((ev.clientX || 0) - rc.left) / rc.width));
+      var a = STREAM.audio;
+      var d = (a && isFinite(a.duration) && a.duration > 0) ? a.duration : ((STREAM.entry && STREAM.entry.dur) || 0);
+      if (d > 0) streamSeek(ratio * d);
+    };
     try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
     try { document.addEventListener('visibilitychange', wakeOnVisible); } catch (e) {}   // v5: 화면으로 돌아오면 다시 깨워 둔다
+    try { window.addEventListener('online', function () { if (!STREAM.manifest) streamPreload(); }); } catch (e) {}
+    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && !STREAM.manifest) streamPreload(); }); } catch (e) {}
+    try { setTimeout(streamPreload, 700); } catch (e) {}        // v7: 매니페스트를 미리 받아 둔다
     ttsPaintBar();
   }
 
@@ -2313,8 +2681,15 @@
       setRate: function (r) { ttsSetRate(r, true); }, stepRate: ttsStepRate, cycleRate: ttsCycleRate, setAuto: ttsSetAuto,
       wake: listeningState,
       state: function () {
-        return { active: TTS.active, state: TTS.state, book: TTS.book, ch: TTS.ch, verse: TTS.verse, rate: TTS.rate, auto: TTS.auto,
-          supported: ttsSupported(), voice: (ttsPickVoice() || {}).name || null, voices: ttsVoices().length };
+        var a = STREAM.audio;
+        return { active: TTS.active, state: TTS.state, mode: TTS.mode, book: TTS.book, ch: TTS.ch, verse: TTS.verse, rate: TTS.rate, auto: TTS.auto,
+          supported: ttsSupported(), voice: (ttsPickVoice() || {}).name || null, voices: ttsVoices().length,
+          source: TTS.mode === 'ai' ? 'AI 음성' : (TTS.mode === 'device' ? '기기 음성' : ''),
+          stream: { manifest: !!(STREAM.manifest && STREAM.manifest.books), manifestErr: STREAM.manifestErr || '',
+            src: a ? (a.getAttribute('data-src') || '') : '', readyState: a ? a.readyState : 0,
+            duration: a && isFinite(a.duration) ? a.duration : 0, currentTime: a ? a.currentTime : 0,
+            paused: a ? a.paused : true, playbackRate: a ? a.playbackRate : 0, ended: a ? a.ended : false,
+            err: a && a.error ? a.error.code : 0, entryDur: STREAM.entry ? STREAM.entry.dur : 0 } };
       }
     },
     Start: {
