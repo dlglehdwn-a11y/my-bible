@@ -404,11 +404,15 @@
       if (!fn) throw new Error('no api');
       return fn();
     }).then(function (obj) {
-      var norm = normalizeGkj(obj);
-      s.data = norm;
-      s.state = norm ? 'ok' : 'none';
-      s.p = null;
-      if (norm) s.retried = false;
+      // v7: IndexedDB 에서 역본을 너무 빨리 읽으면 책 목록(meta.json)이 아직 없어 해석이 실패하던 경쟁 조건 — meta 를 먼저 기다린다
+      return (B.meta ? Promise.resolve() : ensureMeta()).then(function () {
+        var norm = normalizeGkj(obj);
+        if (!norm) throw new Error('역본 해석 실패');
+        s.data = norm;
+        s.state = 'ok';
+        s.p = null;
+        s.retried = false;
+      });
     }).catch(function () {
       s.data = null; s.state = 'none'; s.p = null;
       // v6: 한 번 실패했다고 개역한글로 내려앉지 않도록 잠시 뒤 한 번 더 자동 재시도
