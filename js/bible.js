@@ -1,4 +1,4 @@
-/* 나의성경 — 📖 성경·원어 화면 (v7: 개역개정 신약 AI 음성 스트리밍 · 오프라인/구약/타 역본은 기기 TTS 자동 전환)
+/* 나의성경 — 📖 성경·원어 화면 (v8: 개역개정 구약·신약 66권 1,189장 AI 음성 스트리밍 — 신약 audio/ · 구약 GitHub Releases · 오프라인/타 역본은 기기 TTS 자동 전환)
  *  - 성경 본문 역본 6종: 개역개정(기본 최우선) · 표준새번역 · 현대어성경 · 현대인의성경 · 우리말성경 — 드라이브 비공개 / 개역한글 — 내장(공개 도메인)
  *  - 상단 역본 배지 → 역본 선택(6종 자유 전환). 기본 최우선은 개역개정.
  *  - 절 클릭: 선택 하이라이트 + 컴팩트 하단 액션 시트(형광펜 6색·지우개 / 북마크·복사·노트 / 역본비교·원어사전·취소)
@@ -687,6 +687,7 @@
     if (!B.meta) return;
     if (!bookOf(B.book)) { B.book = B.meta.books[0].id; B.ch = 1; }
     recordHist(B.book, B.ch);
+    try { streamPreload(B.book); } catch (e) {}     // v8: 지금 책의 AI 음성 매니페스트(신약/구약)를 미리 받아 둔다
     renderBar();
     renderHint();
     if (B.q.trim()) { renderSearchUI(); } else { $('#bibSearchPanel').hidden = true; $('#bibHint').hidden = false; $('#bibVerses').hidden = false; renderVerses(); }
@@ -1738,7 +1739,7 @@
         md = {
           title: (b ? b.ko : TTS.book) + ' ' + TTS.ch + '장',
           artist: '나의성경 · 개역개정',
-          album: '신약 AI 음성 낭독',
+          album: (NT_BOOKS.indexOf(TTS.book) >= 0 ? '신약' : '구약') + ' AI 음성 낭독',
           artwork: yek
         };
       } else {
@@ -1809,25 +1810,40 @@
     };
   }
 
-  // ══════════ 🎧 AI 음성 스트리밍 — edge-tts 장별 MP3 (v7) ══════════
-  //  · 개역개정(gkj) + 신약(Mat~Rev) + 온라인일 때만 ./audio/manifest.json 의 장별 MP3를 <audio>로 스트리밍한다.
-  //    (GitHub Pages 같은 출처: https://dlglehdwn-a11y.github.io/my-bible/audio/ — 서비스 워커 앱 캐시에는 넣지 않는다)
-  //  · 스트리밍이 불가(오프라인 · 구약 · 타 역본 · 매니페스트/오디오 실패)하면 즉시 기기 내장 TTS(speechSynthesis)로 넘어간다.
-  //  · manifest.json: 책별 chapters[{ch,file,dur,bytes,verses,vs[]}], vs[n] = n+1절 시작 시각(초)
-  //    → 장별 MP3에서도 절 강조·절 이동·'여기서 듣기'를 그대로 쓸 수 있다.
-  //  · Media Session: 제목 "마태복음 1장" · 아티스트 "나의성경 · 개역개정" · 잠금 화면 컨트롤(play/pause/prev/next/seekto/seek±15초).
+  // ══════════ 🎧 AI 음성 스트리밍 — edge-tts 장별 MP3 (v7 신약 · v8 구약) ══════════
+  //  · 개역개정(gkj) + 온라인일 때:
+  //      신약(Mat~Rev): ./audio/manifest.json → ./audio/mp3/{책}-{장}.mp3 (GitHub Pages, 같은 출처)
+  //      구약(Gen~Mal): ./audio/ot-manifest.json → GitHub Releases 자산
+  //        https://github.com/dlglehdwn-a11y/my-bible/releases/download/{tag}/{책}_{장3자리}.mp3
+  //    둘 다 서비스 워커 앱 캐시에는 넣지 않는다(브라우저가 Range 요청으로 직접 받는다).
+  //  · 스트리밍이 불가(오프라인 · 타 역본 · 매니페스트/오디오 실패)하면 즉시 기기 내장 TTS(speechSynthesis)로 넘어간다.
+  //  · manifest: 책별 chapters[{ch,file,dur,bytes,verses,vs[]}], vs[n] = n+1절 시작 시각(초)
+  //    구약 ot-manifest.json 은 책별 tag(릴리스 태그)와 base(릴리스 다운로드 주소)가 더해진다.
+  //  · Media Session: 제목 "창세기 1장" · 아티스트 "나의성경 · 개역개정" · 잠금 화면 컨트롤(play/pause/prev/next/seekto/seek±15초).
   var AUDIO_BASE = './audio/';
   var NT_BOOKS = ['Mat', 'Mrk', 'Luk', 'Jhn', 'Act', 'Rom', '1Co', '2Co', 'Gal', 'Eph', 'Php', 'Col', '1Th', '2Th', '1Ti', '2Ti', 'Tit', 'Phm', 'Heb', 'Jas', '1Pe', '2Pe', '1Jn', '2Jn', '3Jn', 'Jud', 'Rev'];
+  var OT_BOOKS = ['Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch', 'Ezr', 'Neh', 'Est', 'Job', 'Psa', 'Pro', 'Ecc', 'Sng', 'Isa', 'Jer', 'Lam', 'Ezk', 'Dan', 'Hos', 'Jol', 'Amo', 'Oba', 'Jon', 'Mic', 'Nam', 'Hab', 'Zep', 'Hag', 'Zec', 'Mal'];
+  var OT_RELEASE_BASE = 'https://github.com/dlglehdwn-a11y/my-bible/releases/download/';
   var STREAM = {
     manifest: null, manifestP: null, manifestTried: 0, manifestErr: '',
+    otManifest: null, otManifestP: null, otManifestTried: 0, otManifestErr: '',
     audio: null, entry: null, book: '', ch: 0,
     pendingSeek: null, errKey: '', lastPosAt: 0
   };
 
-  function streamManifest(force) {
-    if (STREAM.manifest && !force) return Promise.resolve(STREAM.manifest);
-    if (STREAM.manifestP) return STREAM.manifestP;
-    STREAM.manifestTried = Date.now();
+  function streamKind(book) {
+    if (NT_BOOKS.indexOf(book) >= 0) return 'nt';
+    if (OT_BOOKS.indexOf(book) >= 0) return 'ot';
+    return '';
+  }
+  function streamManifest(kind, force) {
+    kind = kind === 'ot' ? 'ot' : 'nt';
+    var isOt = kind === 'ot';
+    var cur = isOt ? STREAM.otManifest : STREAM.manifest;
+    if (cur && !force) return Promise.resolve(cur);
+    var pend = isOt ? STREAM.otManifestP : STREAM.manifestP;
+    if (pend) return pend;
+    if (isOt) STREAM.otManifestTried = Date.now(); else STREAM.manifestTried = Date.now();
     var ctrl = null, to = null;
     try {
       if (typeof AbortController !== 'undefined') {
@@ -1837,47 +1853,77 @@
     } catch (e) {}
     var opts = { cache: 'no-store' };
     if (ctrl) opts.signal = ctrl.signal;
-    STREAM.manifestP = fetch(AUDIO_BASE + 'manifest.json', opts)
+    var url = AUDIO_BASE + (isOt ? 'ot-manifest.json' : 'manifest.json');
+    var p = fetch(url, opts)
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (mf) {
         if (to) clearTimeout(to);
-        STREAM.manifestP = null;
+        if (isOt) STREAM.otManifestP = null; else STREAM.manifestP = null;
         if (!mf || !mf.books) throw new Error('bad manifest');
-        STREAM.manifest = mf; STREAM.manifestErr = '';
+        if (isOt) { STREAM.otManifest = mf; STREAM.otManifestErr = ''; }
+        else { STREAM.manifest = mf; STREAM.manifestErr = ''; }
         return mf;
       })
       .catch(function (e) {
         if (to) clearTimeout(to);
-        STREAM.manifestP = null;
-        STREAM.manifestErr = String((e && (e.name || e.message)) || e || 'manifest');
+        if (isOt) { STREAM.otManifestP = null; STREAM.otManifestErr = String((e && (e.name || e.message)) || e || 'manifest'); }
+        else { STREAM.manifestP = null; STREAM.manifestErr = String((e && (e.name || e.message)) || e || 'manifest'); }
         throw e;
       });
-    return STREAM.manifestP;
+    if (isOt) STREAM.otManifestP = p; else STREAM.manifestP = p;
+    return p;
   }
   function streamEntrySync(book, ch) {
-    if (effVer() !== 'gkj' || NT_BOOKS.indexOf(book) < 0) return null;
+    if (effVer() !== 'gkj') return null;
+    var kind = streamKind(book);
+    if (!kind) return null;
     try { if (navigator.onLine === false) return null; } catch (e) {}
-    var mf = STREAM.manifest;
+    var mf = kind === 'ot' ? STREAM.otManifest : STREAM.manifest;
     if (!mf || !mf.books) return null;
     var b = mf.books[book];
     if (!b || !b.chapters) return null;
     var e = b.chapters[ch - 1];
     if (!e || e.ch !== ch) { e = null; for (var i = 0; i < b.chapters.length; i++) if (b.chapters[i].ch === ch) { e = b.chapters[i]; break; } }
-    return (e && e.file) ? e : null;
+    if (!e || !e.file) return null;
+    if (kind === 'ot') {
+      var base = mf.base || OT_RELEASE_BASE;
+      if (!b.tag) return null;
+      return { ch: e.ch, file: e.file, dur: e.dur, bytes: e.bytes, verses: e.verses, vs: e.vs,
+               url: base + b.tag + '/' + e.file, testament: 'OT', tag: b.tag };
+    }
+    return e;
+  }
+  function streamEntryUrl(entry) {
+    if (!entry) return '';
+    return entry.url ? entry.url : (AUDIO_BASE + entry.file);
   }
   // 스트리밍 가능하면 cb(entry) — 매니페스트가 이미 있으면 곧바로(동기로) 불러 iOS 사용자 눌림 안에서 play() 되게 한다
   function streamResolve(book, ch, cb) {
     var e = streamEntrySync(book, ch);
     if (e) { cb(e); return; }
     try { if (navigator.onLine === false) { cb(null); return; } } catch (e2) {}
-    if (effVer() !== 'gkj' || NT_BOOKS.indexOf(book) < 0) { cb(null); return; }
-    if (STREAM.manifest) { cb(null); return; }                        // 매니페스트는 있는데 이 장이 없음
-    if (STREAM.manifestErr && STREAM.manifestTried && (Date.now() - STREAM.manifestTried) < 8000) { cb(null); return; }
-    streamManifest().then(function () { cb(streamEntrySync(book, ch)); }).catch(function () { cb(null); });
+    if (effVer() !== 'gkj') { cb(null); return; }
+    var kind = streamKind(book);
+    if (!kind) { cb(null); return; }
+    var isOt = kind === 'ot';
+    var mf = isOt ? STREAM.otManifest : STREAM.manifest;
+    var err = isOt ? STREAM.otManifestErr : STREAM.manifestErr;
+    var tried = isOt ? STREAM.otManifestTried : STREAM.manifestTried;
+    if (mf) { cb(null); return; }                                    // 매니페스트는 있는데 이 장이 없음
+    if (err && tried && (Date.now() - tried) < 8000) { cb(null); return; }
+    streamManifest(kind).then(function () { cb(streamEntrySync(book, ch)); }).catch(function () { cb(null); });
   }
-  function streamPreload() {
-    try { if (navigator.onLine === false || STREAM.manifest || STREAM.manifestP) return; } catch (e) {}
-    streamManifest().catch(function () {});
+  function streamPreloadKind(kind) {
+    var mf = kind === 'ot' ? STREAM.otManifest : STREAM.manifest;
+    var mp = kind === 'ot' ? STREAM.otManifestP : STREAM.manifestP;
+    if (mf || mp) return;
+    streamManifest(kind).catch(function () {});
+  }
+  function streamPreload(book) {
+    try { if (navigator.onLine === false) return; } catch (e) {}
+    if (book === undefined || book === null) { streamPreloadKind('nt'); streamPreloadKind('ot'); return; }
+    var kind = streamKind(book);
+    if (kind) streamPreloadKind(kind);
   }
 
   function streamAudioEl() {
@@ -1937,7 +1983,7 @@
     fill.style.width = (r * 100).toFixed(2) + '%';
   }
   function streamStart(entry, verse) {
-    if (!entry || !entry.file) { deviceStart(verse); return; }
+    if (!entry || (!entry.file && !entry.url)) { deviceStart(verse); return; }
     var a = streamAudioEl();
     if (!a) { streamFallback('AI 음성을 재생할 수 없어 기기 음성으로 전환합니다'); return; }
     TTS.mode = 'ai';
@@ -1945,7 +1991,7 @@
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();             // 기기 음성이 남아 있으면 끊는다
     STREAM.entry = entry; STREAM.book = TTS.book; STREAM.ch = TTS.ch;
     STREAM.errKey = '';
-    var url = AUDIO_BASE + entry.file;
+    var url = streamEntryUrl(entry);
     var want = streamVerseTime(entry, verse || 1);
     if (a.getAttribute('data-src') !== url) {
       try { a.pause(); } catch (e) {}
@@ -2080,7 +2126,7 @@
   // ══════════ 🎧 듣기 — 오디오 플레이어 (v4 기기 TTS · v7 AI 음성 스트리밍) ══════════
   //  · 상단 🎧 버튼(한 번 누르면 켜기/끄기): 지금 장을 선택된 역본(effVer)으로 1절부터 낭독.
   //    절 메뉴가 열려 있으면(절을 골라 둔 상태) 그 절부터, 절 메뉴의 [🎧 여기서 듣기]로도 시작.
-  //  · 개역개정 신약 + 온라인이면 AI 음성 스트리밍, 그 밖에는 Web Speech API(window.speechSynthesis · ko-KR)로 한 절씩.
+  //  · 개역개정 66권 + 온라인이면 AI 음성 스트리밍, 그 밖에는 Web Speech API(window.speechSynthesis · ko-KR)로 한 절씩.
   //    읽는 절을 .tts-now로 강조·따라 스크롤(두 방식 모두).
   //  · 미니 재생 바: ▶/⏸ · ⏹ · 이전 절/다음 절 · 배속(−/＋ 0.1x씩 0.7~2.0x, 숫자를 누르면 0.8·1.0·1.2·1.5·1.8 순환) · 자동 다음 장(기본 ON)
   //  · 배속·자동 다음 장은 localStorage(mybible.tts.rate · mybible.tts.auto)에 저장해 다음 낭독에도 그대로.
@@ -2155,7 +2201,7 @@
       var sm = TTS.mode === 'ai' ? 'AI 음성' : (TTS.mode === 'device' ? '기기 음성' : '');
       sc.textContent = sm; sc.hidden = !sm;
       sc.classList.toggle('ai', TTS.mode === 'ai');
-      sc.title = TTS.mode === 'ai' ? '인터넷으로 내려받는 AI 자연 음성(개역개정 신약)' : (TTS.mode === 'device' ? '기기 내장 음성으로 읽기' : '');
+      sc.title = TTS.mode === 'ai' ? '인터넷으로 내려받는 AI 자연 음성(개역개정)' : (TTS.mode === 'device' ? '기기 내장 음성으로 읽기' : '');
     }
     var pb = $('#ttsPlay');
     if (pb) {
@@ -2286,7 +2332,7 @@
     ttsPaintBar();
     listeningSync();                                          // v5: 첫 절 목소리를 기다리는 동안에도 화면을 깨워 둔다
     var v0 = TTS.verse;
-    streamResolve(B.book, B.ch, function (entry) {            // v7: 개역개정 신약 + 온라인이면 AI 음성 스트리밍, 아니면 기기 음성
+    streamResolve(B.book, B.ch, function (entry) {            // v7/v8: 개역개정 + 온라인이면 AI 음성 스트리밍(신약 audio/ · 구약 Releases), 아니면 기기 음성
       if (!TTS.active || TTS.state !== 'playing' || TTS.book !== B.book || TTS.ch !== B.ch) return;
       if (entry) streamStart(entry, v0); else deviceStart(v0);
     });
@@ -2421,9 +2467,9 @@
     };
     try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
     try { document.addEventListener('visibilitychange', wakeOnVisible); } catch (e) {}   // v5: 화면으로 돌아오면 다시 깨워 둔다
-    try { window.addEventListener('online', function () { if (!STREAM.manifest) streamPreload(); }); } catch (e) {}
-    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible' && !STREAM.manifest) streamPreload(); }); } catch (e) {}
-    try { setTimeout(streamPreload, 700); } catch (e) {}        // v7: 매니페스트를 미리 받아 둔다
+    try { window.addEventListener('online', function () { streamPreload(); }); } catch (e) {}
+    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') streamPreload(); }); } catch (e) {}
+    try { setTimeout(function () { streamPreload(); }, 700); } catch (e) {}        // v7/v8: 신약·구약 매니페스트를 미리 받아 둔다
     ttsPaintBar();
   }
 
@@ -2690,6 +2736,8 @@
           supported: ttsSupported(), voice: (ttsPickVoice() || {}).name || null, voices: ttsVoices().length,
           source: TTS.mode === 'ai' ? 'AI 음성' : (TTS.mode === 'device' ? '기기 음성' : ''),
           stream: { manifest: !!(STREAM.manifest && STREAM.manifest.books), manifestErr: STREAM.manifestErr || '',
+            otManifest: !!(STREAM.otManifest && STREAM.otManifest.books), otManifestErr: STREAM.otManifestErr || '',
+            testament: STREAM.entry && STREAM.entry.testament ? STREAM.entry.testament : '',
             src: a ? (a.getAttribute('data-src') || '') : '', readyState: a ? a.readyState : 0,
             duration: a && isFinite(a.duration) ? a.duration : 0, currentTime: a ? a.currentTime : 0,
             paused: a ? a.paused : true, playbackRate: a ? a.playbackRate : 0, ended: a ? a.ended : false,

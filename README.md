@@ -3,9 +3,14 @@
 동주 님(금천중앙교회 서동주 목사)의 **성경·원어** 앱입니다.
 원래 `교회 사역 서재`(geumcheon-seojae)의 `성경·원어` 탭이던 기능을 독립 설치형 웹앱으로 옮겼습니다.
 
+**v8 — 🎧 구약 39권 929장 AI 음성(GitHub Releases 스트리밍)**: 개역개정 **구약 39권 929장(23,145절)**을 같은 무료 AI 자연 음성(`edge-tts` · `ko-KR-InJoonNeural`, MP3 24kHz·48kbps·모노 · 1.19GB · 55시간 10분)으로 만들어 **GitHub Releases 자산 5묶음**(`ot-audio-v1-01-pentateuch` 187장 · `-02-history` 249장 · `-03-wisdom` 243장 · `-04-major-prophets` 183장 · `-05-minor-prophets` 67장, 합계 929개)으로 호스팅합니다. 앱은 `audio/ot-manifest.json`(224KB — 책별 릴리스 태그·파일명·길이·절 시작 시각 `vs[]`)을 읽어 **개역개정 + 구약 + 온라인**일 때 `<audio src="https://github.com/dlglehdwn-a11y/my-bible/releases/download/{tag}/{책}_{장3자리}.mp3">`로 스트리밍합니다(예: `Gen_001.mp3`). 자산 파일명은 ASCII 안전 이름(`Gen_001.mp3` ~ `Mal_004.mp3`), Release 다운로드 URL은 302 리다이렉트 뒤 `Range`(206)를 지원해 절 점프·진행 막대 이동이 그대로 동작합니다.
+- 구약도 신약과 같은 `<audio>` 플레이어·절 강조(`vs[]`)·절 이동·Media Session(제목 `창세기 1장` · 앨범 `구약 AI 음성 낭독`)·자동 다음 장을 씁니다. 창세기에서 🎧를 누르면 이제 AI 음성이 재생됩니다. 오프라인·오류·다른 역본이면 기기 TTS로 자동 전환합니다.
+- 서비스 워커는 릴리스 자산(다른 출처 `github.com`/`release-assets.githubusercontent.com`)을 거치지 않고 그대로 통과시키며, `audio/ot-manifest.json` 은 `audio/` 경로라 앱 캐시에 넣지 않습니다(앱 용량 유지).
+- 생성기·상태: `/workspace/work/my-bible-ot-build/` (`gen_ot.py`, `build_ot_manifest.py`, `state.json`, `ot-manifest.json`, `mp3/`).
+
 **v7 — 🎧 AI 음성 스트리밍(백그라운드 재생)**: 개역개정 신약 27권 260장을 무료 AI 자연 음성(`edge-tts` · `ko-KR-InJoonNeural`) 장별 MP3(`audio/mp3/{책}-{장}.mp3` · 24kHz·48kbps·모노 · 370MB·17시간 9분)로 미리 만들어 `audio/` 폴더에 두고, 앱에서는 **개역개정 + 신약 + 온라인**일 때만 `<audio>`로 스트리밍합니다. `manifest.json`에 적어 둔 절 시작 시각(`vs`)으로 장별 MP3에서도 읽는 절 강조·절 이동·`🎧 여기서 듣기`가 그대로 동작합니다.
-- 백그라운드·화면 잠금: `navigator.mediaSession`(제목 `마태복음 1장` · 아티스트 `나의성경 · 개역개정` · 앨범 `신약 AI 음성 낭독`)의 play/pause/이전·다음 장/±15초/seekto 와 `setPositionState`를 연결해 화면을 꺼도 라디오처럼 이어 듣습니다. `자동 다음 장`이 켜져 있으면 장 끝(`ended`)에서 다음 장으로 넘어가고 요한계시록 22장 끝에서 끝납니다.
-- **자동 전환(폴백)**: 오프라인 · 오디오 로드 실패 · 구약 · 다른 역본(표준새번역·현대어성경·현대인의성경·우리말성경·개역한글)이면 즉시 기기 내장 TTS(`speechSynthesis`)로 넘어가고, 재생 바에 `AI 음성` / `기기 음성` 배지를 작게 보여 줍니다. 미니 재생 바에는 AI 음성 진행 막대(`#ttsProg`, 눌러서 이동)가 추가됩니다.
+- 백그라운드·화면 잠금: `navigator.mediaSession`(제목 `마태복음 1장` · 아티스트 `나의성경 · 개역개정` · 앨범 `신약 AI 음성 낭독`)의 play/pause/이전·다음 장/±15초/seekto 와 `setPositionState`를 연결해 화면을 꺼도 라디오처럼 이어 듣습니다. `자동 다음 장`이 켜져 있으면 장 끝(`ended`)에서 다음 장으로 넘어가고 구약→신약 경계(말라기 4장 → 마태복음 1장)도 이어집니다(마지막은 요한계시록 22장 끝).
+- **자동 전환(폴백)**: 오프라인 · 오디오 로드 실패 · 다른 역본(표준새번역·현대어성경·현대인의성경·우리말성경·개역한글)이면 즉시 기기 내장 TTS(`speechSynthesis`)로 넘어가고, 재생 바에 `AI 음성` / `기기 음성` 배지를 작게 보여 줍니다. 미니 재생 바에는 AI 음성 진행 막대(`#ttsProg`, 눌러서 이동)가 추가됩니다.
 - 앱 용량 유지: `audio/` MP3는 서비스 워커(`sw.js`)가 **앱 캐시에 전혀 넣지 않습니다**(fetch 핸들러가 그대로 통과 — 브라우저가 Range 요청으로 직접 받음).
 
 **v4 — 🎧 듣기(TTS) · 첫 화면 시작 위치 설정**: 상단 🎧 버튼으로 지금 장을 선택된 역본으로 소리 내어 읽고(미니 재생 바 · 배속 0.7~2.0x · 자동 다음 장), 설정에서 첫 화면 시작 위치(마지막 보던 말씀 / 항상 창세기 1장 / 현재 위치로 고정)를 고릅니다. 최초 방문 기본값은 **창세기 1장 · 개역개정**입니다.
@@ -61,7 +66,7 @@
 - 이미 저장돼 있으면(재방문·오프라인) `autoInstall()` 은 즉시 끝나고 진행 표시도 나타나지 않으며, 네트워크 요청 없이 IndexedDB·Cache Storage 만으로 6종 역본·역본비교·원어사전이 모두 동작합니다.
 - 도중에 꺼졌다 다시 열면 이미 저장된 역본은 건너뛰고 남은 것만 이어서 받습니다.
 - 설정(`⚙`)의 **「📦 성경 6종 · 원어사전 저장」** 카드: 상태(`자동 저장 중… n%` / `저장 완료 · 6종 역본 · 원어사전 · 약 57 MB (저장일)` / `미저장`), 진행률 바, `[📦 지금 다시 저장]`, `[🗑 오프라인 저장 비우기]`.
-- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v7`와 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다. (`audio/` MP3도 캐시하지 않습니다.)
+- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v8`와 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다. (`audio/` MP3·ot-manifest.json도 캐시하지 않습니다.)
 
 ## 🎧 듣는 동안 화면 꺼짐 방지 (v5)
 
@@ -90,8 +95,8 @@ js/data.js   자료층 — IndexedDB(my-bible-offline-v1) · data/versions/ 배�
 js/bible.js  성경·원어 화면 (본문·원어 분해 시트·목차 검색·원어사전 검색·상세·역본비교·형광펜·노트·스와이프·🎧 듣기 TTS·첫 화면 시작 위치)
 js/bible-tools.js  ☰ 기능 모음 바텀시트 (히스토리·북마크·형광펜만·마이노트·이어읽기·성경읽기표·주기도문·사도신경)
 js/app.js    껍데기 (뒤로가기 히스토리·테마·최상단 이동·설정[첫 화면 시작 위치 포함]·자동 저장 진행 표시·시작)
-sw.js        서비스 워커(껍데기 캐시 my-bible-v7 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용 · audio/ 통과)
-audio/       신약 AI 음성 — manifest.json(책·장·파일·길이·절 시작 시각) · mp3/ 260개(24kHz·48kbps 모노, 370MB) · README.md
+sw.js        서비스 워커(껍데기 캐시 my-bible-v8 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용 · audio/ 통과 · 외부 Releases 자산 통과)
+audio/       AI 음성 — manifest.json(신약 260장) · ot-manifest.json(구약 929장 — 책별 Releases 태그·파일·길이·절 시작 시각) · mp3/ 신약 260개(24kHz·48kbps 모노, 370MB) · README.md  (구약 929개 MP3 1.19GB는 GitHub Releases `ot-audio-v1-*` 5묶음)
 data/        meta.json · strongs.json(원어사전 14,290항목) · morph-ko.json(문법 해설) · strong-verses.json(스트롱→사용 구절 색인) · orig/(권별 원어 분해) · krv/(권별 개역한글) · versions/(성경 5종 JSON)
 manifest.json / icons/  설치 아이콘(성경책 위 십자가)
 ```
