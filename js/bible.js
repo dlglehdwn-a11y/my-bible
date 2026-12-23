@@ -1799,14 +1799,22 @@
       } else { msessState(false); silentStop(); }
     } catch (e) {}
   }
-  // 검증·진단용 손잡이
+  // 검증·진단용 손잡이 — v10: pagehide 가드·멈춤 복구·소리 상태 필드 추가
   function listeningState() {
+    var a = STREAM.audio;
     return {
       supported: wakeSupported(), held: !!WAKE.held, want: WAKE.want, pending: !!WAKE.pending,
       error: WAKE.error, reqs: WAKE.reqs, rels: WAKE.rels,
       visible: document.visibilityState,
       mediaSession: msessSupported(), meta: MSESS.meta, msessError: MSESS.error,
-      silent: !!(MSESS.audio && !MSESS.audio.paused), silentPlays: MSESS.plays || 0
+      silent: !!(MSESS.audio && !MSESS.audio.paused), silentPlays: MSESS.plays || 0,
+      pagehideSkipped: STREAM.pagehideSkipped || 0, stalledCount: STREAM.stalledCount || 0,
+      resumeCount: STREAM.resumeCount || 0, unmuteCount: STREAM.unmuteCount || 0,
+      waitPending: !!STREAM.waitT, rateMismatch: STREAM.rateMismatch || 0,
+      audioMuted: a ? !!a.muted : null, audioVol: a ? a.volume : null,
+      audioRate: a ? a.playbackRate : null, audioWantRate: TTS.rate,
+      audioPaused: a ? a.paused : null, audioReadyState: a ? a.readyState : null,
+      audioPreservesPitch: a ? !!a.preservesPitch : null
     };
   }
 
@@ -1831,7 +1839,10 @@
     pendingSeek: null, errKey: '', lastPosAt: 0,
     // v9: 백그라운드 듣기 안정화 — 끊김 없는 장 전환 · 순간 오류 자동 재시도 · 다음 장 미리 받기
     switching: false, switchT: null, retries: 0, retryTimer: null, retrySeek: null, lastTime: 0,
-    preAudio: null, preUrl: ''
+    preAudio: null, preUrl: '',
+    // v10: 무음·멈춤 방지 — pagehide(persisted) 가드 · stalled/waiting 안전 복구 · 소리 상태 보정 · 4초 재생 감시
+    pagehideSkipped: 0, stalledCount: 0, resumeCount: 0, unmuteCount: 0, rateMismatch: 0,
+    waitT: null, waitTime: 0, lastRecoverAt: 0, guardT: null, guardPrev: 0, guardStuck: 0
   };
 
   function streamKind(book) {
@@ -1938,7 +1949,7 @@
       a.muted = true;
       a.setAttribute('playsinline', '');
       a.setAttribute('aria-hidden', 'true');
-      a.style.display = 'none';
+      streamHideEl(a);
       (document.body || document.documentElement).appendChild(a);
       STREAM.preAudio = a;
     } catch (e) { STREAM.preAudio = null; }
@@ -1968,7 +1979,7 @@
       a.preload = 'auto';
       a.setAttribute('playsinline', '');
       a.setAttribute('aria-hidden', 'true');
-      a.style.display = 'none';
+      streamHideEl(a);                                         // v10: display:none 대신 화면 밖 1px(백그라운드 오디오 파이프라인을 방해하지 않게)
       (document.body || document.documentElement).appendChild(a);
       a.addEventListener('loadedmetadata', streamOnMeta);
       a.addEventListener('timeupdate', streamOnTime);
@@ -1978,6 +1989,8 @@
         // v9: 장 전환 완료 · 재시도 뒤 재생 시작 — 전환 표시를 풀고 재시도 횟수를 되돌린다
         streamSwitching(false);
         STREAM.retries = 0;
+        streamEnsureSound(a);                                   // v10: 재생이 시작되면 소리 상태(muted·volume)를 보장
+        STREAM.guardPrev = 0; STREAM.guardStuck = 0;
         if (TTS.active && TTS.mode === 'ai') { TTS.state = 'playing'; ttsPaintBar(); listeningSync(); }
       });
       a.addEventListener('play', function () {
@@ -1988,14 +2001,68 @@
         if (TTS.active && TTS.mode === 'ai' && a.error) return;  // v9: 미디어 오류로 요소가 멈춘 것도 일시정지가 아니다(재시도/전환에서 처리)
         if (TTS.active && TTS.mode === 'ai' && !a.ended && TTS.state === 'playing') { TTS.state = 'paused'; ttsPaintBar(); listeningSync(); }
       });
+      a.addEventListener('waiting', function () { streamOnWait('waiting'); });   // v10: 버퍼링 감시
+      a.addEventListener('stalled', function () { streamOnWait('stalled'); });   // v10: 스트림 멎음 감시
+      a.addEventListener('volumechange', function () {                          // v10: 재생 중 소리가 꺼지면 바로 되돌린다
+        if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return;
+        if (a.muted || a.volume !== 1) streamEnsureSound(a);
+      });
       STREAM.audio = a;
+      streamGuardStart();
     } catch (e) { STREAM.audio = null; }
     return STREAM.audio;
   }
+  // v10: 화면에 보이지 않되 display:none 은 아닌 숨김 — 일부 Android Chrome 에서 display:none <audio> 의
+  //      백그라운드 오디오 파이프라인이 약해질 수 있다는 보고를 피한다(화면 밖 1px · opacity 0 · 포인터 차단).
+  //      Chrome 은 [controls] 가 없는 <audio> 를 UA 스타일로 display:none 으로 숨기므로, controls 속성(탭·접근성 제외)
+  //      을 달아 실제 박스(1px)는 있지만 화면 밖에 보이지 않게 둔다.
+  function streamHideEl(a) {
+    try {
+      if (!a.hasAttribute('controls')) { a.setAttribute('controls', ''); try { a.tabIndex = -1; } catch (e2) {} }
+      a.style.position = 'fixed'; a.style.left = '-9999px'; a.style.top = '0';
+      a.style.width = '1px'; a.style.height = '1px'; a.style.opacity = '0'; a.style.pointerEvents = 'none';
+      a.style.display = 'block';
+    } catch (e) {}
+  }
+  // v10: muted=false · volume=1 보장 — 재생 중 소리만 사라지는 상태를 막는다
+  function streamEnsureSound(a) {
+    a = a || STREAM.audio; if (!a) return false;
+    var fixed = false;
+    try { if (a.muted) { a.muted = false; fixed = true; } } catch (e) {}
+    try { if (a.volume !== 1) { a.volume = 1; fixed = true; } } catch (e) {}
+    if (fixed) STREAM.unmuteCount = (STREAM.unmuteCount || 0) + 1;
+    return fixed;
+  }
+  // v10: 배속·소리 상태를 한 곳에서 — 실제로 적용됐는지 확인하고, 1배속에서는 preservesPitch 를 켜지 않는다
+  //  · Android Chrome 은 playbackRate != 1 에 preservesPitch(피치 유지 시간 늘이기)가 겹칠 때 백그라운드에서
+  //    소리가 묵음으로 빠지는 사례가 있어, 1배속일 때는 preservesPitch 를 끈다(1배속에서는 쓸 일이 없는 처리).
+  //  · 배속을 바꾸거나 다시 적용할 때도 muted=false · volume=1 을 함께 보장한다.
   function streamApplyRate(a) {
     a = a || STREAM.audio; if (!a) return;
-    try { a.playbackRate = TTS.rate; } catch (e) {}
-    try { a.preservesPitch = true; a.webkitPreservesPitch = true; a.mozPreservesPitch = true; } catch (e) {}
+    var r = Math.round(Math.max(TTS_MIN, Math.min(TTS_MAX, +TTS.rate || 1)) * 10) / 10;
+    try { if (Math.abs((a.defaultPlaybackRate || 0) - r) > 0.001) a.defaultPlaybackRate = r; } catch (e) {}
+    try { if (Math.abs((a.playbackRate || 0) - r) > 0.001) a.playbackRate = r; } catch (e) {}
+    try {
+      var keep = r !== 1;
+      if (!!a.preservesPitch !== keep) a.preservesPitch = keep;
+      if ('webkitPreservesPitch' in a && !!a.webkitPreservesPitch !== keep) a.webkitPreservesPitch = keep;
+      if ('mozPreservesPitch' in a && !!a.mozPreservesPitch !== keep) a.mozPreservesPitch = keep;
+    } catch (e) {}
+    streamEnsureSound(a);
+    try {
+      if (Math.abs((a.playbackRate || 0) - r) > 0.001) {          // 실제로 적용됐는지 확인 — 안 됐으면 한 박자 뒤 한 번 더
+        STREAM.rateMismatch = (STREAM.rateMismatch || 0) + 1;
+        setTimeout(function () {
+          var el = STREAM.audio; if (!el) return;
+          try {
+            if (Math.abs((el.playbackRate || 0) - r) > 0.001) {
+              try { el.defaultPlaybackRate = r; } catch (e2) {}
+              el.playbackRate = r;
+            }
+          } catch (e) {}
+        }, 80);
+      }
+    } catch (e) {}
   }
   function streamVerseTime(entry, v) {
     var vs = entry && entry.vs; if (!vs || !vs.length) return 0;
@@ -2053,6 +2120,7 @@
   }
   function streamPlay(a) {
     a = a || STREAM.audio; if (!a) return null;
+    streamGuardStart();                                         // v10: 재생 시도 때마다 감시 타이머가 살아 있게 한다
     var p = null;
     try { p = a.play(); } catch (e) { streamRetry('play'); return null; }
     if (p && p.then) p.then(function () {
@@ -2083,6 +2151,7 @@
     // v9: 실제로 재생이 흐르고 있을 때만(오류·재시도·전환 중이 아닌 실제 재생 데이터 상태) 시간을 믿는다
     var flowing = !a.paused && !a.error && a.readyState >= 2 && !STREAM.retryTimer;
     if (flowing) {
+      if (a.muted || a.volume !== 1) streamEnsureSound(a);     // v10: 재생이 흐르는데 소리가 꺼져 있으면 즉시 되돌린다
       STREAM.pendingSeek = null;
       if (t > 0) { STREAM.lastTime = t; STREAM.retries = 0; streamSwitching(false); }
     }
@@ -2116,6 +2185,97 @@
     if (!TTS.active || TTS.mode !== 'ai') return;
     var key = a.getAttribute('data-src'); if (!key) return;
     streamRetry('error');                                       // v9: 바로 기기 음성으로 내리지 않고 최대 2번 다시 받아 본다
+  }
+  // ── v10: 무음·멈춤 감시 — 4초마다 재생 상태를 살핀다 ──
+  //  · 소리가 꺼졌으면(muted·volume 0) 바로 되돌리고, '재생 중'인데 실제로는 멈춰 있으면 다시 play()
+  //  · currentTime 이 두 번 연속(약 8초) 제자리면 그때만 한 번 안전 복구(같은 자리에서 다시 받기)
+  //  · 사용자가 누른 일시정지(TTS.state === 'paused')는 건드리지 않는다
+  function streamGuardStart() {
+    if (STREAM.guardT) return;
+    try { STREAM.guardT = setInterval(streamGuardTick, 4000); } catch (e) { STREAM.guardT = null; }
+  }
+  function streamGuardStop() {
+    if (!STREAM.guardT) return;
+    try { clearInterval(STREAM.guardT); } catch (e) {}
+    STREAM.guardT = null; STREAM.guardPrev = 0; STREAM.guardStuck = 0;
+  }
+  function streamGuardTick() {
+    if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') { STREAM.guardPrev = 0; STREAM.guardStuck = 0; return; }
+    var a = STREAM.audio; if (!a || !STREAM.entry) return;
+    if (STREAM.switching || STREAM.retryTimer) return;
+    streamEnsureSound(a);                                      // 1) 소리 상태 보정
+    if (a.ended) return;
+    if (a.paused) {                                            // 2) 재생 중인데 실제로 멈춰 있으면 다시 재생
+      if (!a.getAttribute('data-src')) return;
+      STREAM.resumeCount = (STREAM.resumeCount || 0) + 1;
+      streamSwitching(true);
+      streamApplyRate(a);
+      streamPlay(a);
+      STREAM.guardPrev = 0; STREAM.guardStuck = 0;
+      return;
+    }
+    var t = a.currentTime || 0;                                // 3) 시간이 안 흐르면 그때만 복구
+    if (STREAM.guardPrev > 0 && t <= STREAM.guardPrev + 0.05) STREAM.guardStuck = (STREAM.guardStuck || 0) + 1;
+    else STREAM.guardStuck = 0;
+    STREAM.guardPrev = t;
+    if (STREAM.guardStuck >= 2) { STREAM.guardStuck = 0; streamStallRecover('guard'); }
+  }
+  // v10: '재생 중'인데 <audio> 가 실제로 멈춰 있을 때만 다시 재생한다 — 사용자가 누른 일시정지는 TTS.state==='paused' 라 여기 오지 않는다
+  function streamResumeIfStuck(where) {
+    if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return false;
+    var a = STREAM.audio;
+    if (!a || !STREAM.entry || a.ended) return false;
+    if (STREAM.switching || STREAM.retryTimer) return false;
+    if (!a.getAttribute('data-src')) return false;
+    if (!a.paused) return false;
+    STREAM.resumeCount = (STREAM.resumeCount || 0) + 1;
+    streamEnsureSound(a);
+    streamSwitching(true);
+    streamApplyRate(a);
+    streamPlay(a);
+    return true;
+  }
+  // v10: stalled·waiting — 단순 버퍼링은 기다리고, 3.5초가 지났는데도 시간이 제자리일 때만 복구한다
+  function streamOnWait(kind) {
+    if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return;
+    var a = STREAM.audio; if (!a || !STREAM.entry) return;
+    if (STREAM.switching || STREAM.retryTimer) return;
+    try { STREAM.waitTime = a.currentTime || 0; } catch (e) { STREAM.waitTime = 0; }
+    if (STREAM.waitT) clearTimeout(STREAM.waitT);
+    STREAM.waitT = setTimeout(function () {
+      STREAM.waitT = null;
+      if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return;
+      var el = STREAM.audio; if (!el || el.paused || el.ended) return;
+      if (STREAM.switching || STREAM.retryTimer) return;
+      if (!(STREAM.lastTime > 0.5 || el.readyState >= 2)) return;           // 처음 로딩 단계(첫 데이터 전)에는 손대지 않는다
+      if (Math.abs((el.currentTime || 0) - STREAM.waitTime) > 0.35) return;  // 시간이 흘렀다 — 정상 버퍼링이었다
+      streamStallRecover(kind);
+    }, 3500);
+  }
+  // v10: 멈춘 자리에서 한 번만 안전 복구 — 같은 <audio> 에 같은 주소를 다시 받아 그 자리에서 이어 재생(12초 쿨다운)
+  function streamStallRecover(kind) {
+    if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return false;
+    var a = STREAM.audio; if (!a || !STREAM.entry) return false;
+    if (STREAM.switching || STREAM.retryTimer) return false;
+    var now = Date.now();
+    if (now - (STREAM.lastRecoverAt || 0) < 12000) return false;   // 한 번 복구한 직후에는 또 손대지 않는다
+    var url = streamEntryUrl(STREAM.entry); if (!url) return false;
+    STREAM.lastRecoverAt = now;
+    STREAM.stalledCount = (STREAM.stalledCount || 0) + 1;
+    if (STREAM.waitT) { clearTimeout(STREAM.waitT); STREAM.waitT = null; }
+    var resumeAt = STREAM.lastTime > 0.5 ? STREAM.lastTime : (a.currentTime || 0);
+    streamEnsureSound(a);
+    streamSwitching(true);
+    try { a.pause(); } catch (e) {}
+    a.setAttribute('data-src', url);
+    a.src = url;
+    try { a.load(); } catch (e) {}
+    STREAM.pendingSeek = resumeAt;
+    try { a.currentTime = resumeAt; } catch (e) {}
+    streamApplyRate(a);
+    STREAM.guardPrev = 0; STREAM.guardStuck = 0;
+    streamPlay(a);
+    return true;
   }
   // ── v9: 순간 통신 끊김(터널·엘리베이터·LTE 음영) 대비 — 같은 자리에서 최대 2번(1.2초 → 2.5초) 다시 받아 재생 ──
   function streamRetryClear() {
@@ -2191,6 +2351,9 @@
     streamRetryClear();                                         // v9: 예약된 재시도·전환 표시·미리 받기를 함께 정리
     streamSwitching(false);
     streamPreloadClear();
+    if (STREAM.waitT) { clearTimeout(STREAM.waitT); STREAM.waitT = null; }   // v10: 대기 감시·감시 타이머 정리
+    streamGuardStop();
+    STREAM.lastRecoverAt = 0;
     var a = STREAM.audio; if (!a) return;
     try { a.pause(); } catch (e) {}
     try { a.removeAttribute('data-src'); a.removeAttribute('src'); a.load(); } catch (e) {}
@@ -2612,7 +2775,13 @@
       var d = (a && isFinite(a.duration) && a.duration > 0) ? a.duration : ((STREAM.entry && STREAM.entry.dur) || 0);
       if (d > 0) streamSeek(ratio * d);
     };
-    try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
+    try {
+      window.addEventListener('pagehide', function (ev) {        // v10: BFCache·백그라운드 전환(persisted)에서는 오디오를 지우지 않는다
+        if (ev && ev.persisted) { STREAM.pagehideSkipped = (STREAM.pagehideSkipped || 0) + 1; return; }
+        ttsCleanup();
+      });
+      window.addEventListener('beforeunload', ttsCleanup);
+    } catch (e) {}
     try { document.addEventListener('visibilitychange', wakeOnVisible); } catch (e) {}   // v5: 화면으로 돌아오면 다시 깨워 둔다
     try { window.addEventListener('online', function () { streamPreload(); streamOnlineResume(); }); } catch (e) {}
     try { document.addEventListener('visibilitychange', onVisibleRefresh); } catch (e) {} // v9: 복귀 시 밀린 본문 그리기·잠금 화면 표시 갱신
@@ -2620,6 +2789,7 @@
     ttsPaintBar();
   }
   // v9: 화면으로 돌아오면 — 가려진 동안 미뤄 둔 본문 그리기 · 잠금 화면 표시 · 다음 장 미리 받기를 맞춘다
+  // v10: 소리 상태(muted·volume)를 보장하고, '재생 중'인데 실제로 멈춰 있으면 다시 재생을 건다
   function onVisibleRefresh() {
     if (document.visibilityState !== 'visible') return;
     streamPreload();
@@ -2627,16 +2797,18 @@
       TTS._pendingRender = false;
       try { renderAll(); ttsPaintNow(); window.scrollTo(0, 0); } catch (e) {}
     }
-    if (TTS.active && TTS.mode === 'ai') { try { msessMeta(); msessPosition(); } catch (e) {} }
+    if (TTS.active && TTS.mode === 'ai') {
+      streamEnsureSound();
+      try { msessMeta(); msessPosition(); } catch (e) {}
+      if (TTS.state === 'playing') { try { msessState(true); } catch (e) {} streamResumeIfStuck('visible'); }
+    }
     if (TTS.active && TTS.state === 'playing') { try { streamPreloadNext(); } catch (e) {} }
   }
-  // v9: 통신이 돌아오면 — 재시도 대기 중이 아니면서 멈춰 있는 AI 음성을 다시 재생해 본다
+  // v9: 통신이 돌아오면 — 재시도 대기 중이 아니면서 멈춰 있는 AI 음성을 다시 재생해 본다 (v10: 소리 상태도 보장)
   function streamOnlineResume() {
     if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return;
-    var a = STREAM.audio;
-    if (!a || !a.paused || a.ended || STREAM.retryTimer || STREAM.switching) return;
-    if (!a.getAttribute('data-src') || !STREAM.entry) return;
-    streamPlay(a);
+    streamEnsureSound();
+    streamResumeIfStuck('online');
   }
 
   // ══════════ 이벤트 연결 ══════════
@@ -2909,7 +3081,10 @@
             paused: a ? a.paused : true, playbackRate: a ? a.playbackRate : 0, ended: a ? a.ended : false,
             err: a && a.error ? a.error.code : 0, entryDur: STREAM.entry ? STREAM.entry.dur : 0,
             retries: STREAM.retries, retryPending: !!STREAM.retryTimer, switching: !!STREAM.switching,
-            lastTime: STREAM.lastTime, preUrl: STREAM.preUrl || '' } };
+            lastTime: STREAM.lastTime, preUrl: STREAM.preUrl || '',
+            pagehideSkipped: STREAM.pagehideSkipped || 0, stalledCount: STREAM.stalledCount || 0,
+            resumeCount: STREAM.resumeCount || 0, unmuteCount: STREAM.unmuteCount || 0,
+            muted: a ? !!a.muted : false, volume: a ? a.volume : 0, preservesPitch: a ? !!a.preservesPitch : null } };
       }
     },
     Start: {

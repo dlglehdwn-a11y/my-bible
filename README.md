@@ -3,6 +3,8 @@
 동주 님(금천중앙교회 서동주 목사)의 **성경·원어** 앱입니다.
 원래 `교회 사역 서재`(geumcheon-seojae)의 `성경·원어` 탭이던 기능을 독립 설치형 웹앱으로 옮겼습니다.
 
+**v10 — 🎧 백그라운드 '시간은 가는데 소리만 묵음' 수정**: 상단 알림 바는 재생 중이고 시간은 가는데 어느 순간 소리만 안 나오던 문제를 막았습니다. (1) **`pagehide` 오디오 자폭 방지** — `pagehide` 이벤트가 `ev.persisted === true`(BFCache·백그라운드 전환)일 때는 `ttsCleanup()` 을 부르지 않고 넘어가 `streamStopAudio()` 로 재생 중인 오디오를 스스로 지우지 않습니다(`pagehideSkipped` 로 셂). (2) **소리 상태 보장** — 재생 중 `muted === true` 나 `volume !== 1` 으로 바뀌면 `timeupdate`·`volumechange`·`playing`·4초 감시에서 바로 `muted = false · volume = 1` 로 되돌립니다. (3) **1배속에서 `preservesPitch` 끄기** — 배속이 1일 때는 피치 유지(시간 늘이기)를 켜지 않고, 배속을 바꿀 때는 `defaultPlaybackRate` 까지 적용하고 실제로 설정됐는지 확인합니다(Android Chrome 백그라운드 피치 시프트 묵음 버그 완화). (4) **`stalled`·`waiting` 안전 복구** — 단순 버퍼링은 기다리고, 3.5초가 지나도록 `currentTime` 이 제자리일 때만 멈춘 자리에서 한 번(12초 쿨다운) 같은 주소를 다시 받아 이어 재생합니다. (5) **4초 재생 감시 + 복귀·온라인 재연결** — `TTS.active && mode==='ai' && state==='playing'` 인데 `<audio>` 가 `paused` 이면 다시 `play()` 를 걸고, 화면으로 돌아오거나 온라인이 되면 `audio` 상태와 `msessMeta`·`msessPosition`·`playbackState` 를 맞춥니다. 사용자가 누른 일시정지(`TTS.state === 'paused'`)는 건드리지 않습니다. (6) **숨김 요소** — `ttsAudio`·`ttsPreload` 는 `display:none` 대신 화면 밖 1px 로 숨깁니다. 진단 손잡이 `SEOJAE.Bible.tts.wake()` 에 `pagehideSkipped · stalledCount · resumeCount · unmuteCount · audioMuted · audioVol · audioRate · audioPaused · audioReadyState · audioPreservesPitch` 를 더했습니다. 서비스 워커 껍데기 캐시는 `my-bible-v10` 입니다.
+
 **v9 — 🎧 백그라운드 듣기 안정화**: 화면을 끄거나 다른 앱을 보다가 「나의성경」 AI 음성이 다음 장으로 넘어갈 때 소리가 멈추거나 꺼지던 문제를 고쳤습니다. (1) **끊김 없는 장 전환** — 자동 다음 장·잠금 화면 ⏭/⏮ 으로 장을 옮길 때 `<audio id="ttsAudio">` 요소를 비우지(`removeAttribute('src')`/`load()`) 않고 **같은 요소의 `src` 만 바꿔** 그 자리에서 바로 `play()` 합니다. `loadBook()`·본문 그리기·스크롤은 소리 뒤에서 따라갑니다. 백그라운드에서도 오디오 포커스와 잠금 화면 알림이 끊기지 않습니다. (2) **순간 오류 자동 재시도** — LTE 음영·터널·엘리베이터 같은 짧은 끊김에서는 곧바로 기기 음성으로 내리지 않고, 멈춘 자리(`STREAM.lastTime`)부터 같은 주소를 **최대 2번(1.2초 → 2.5초 뒤)** 다시 받아 재생합니다. 재생이 흐르면 재시도 횟수는 초기화되고, 두 번 모두 실패했을 때만 기기 음성으로 전환합니다. (3) **다음 장 음원 미리 받기** — 장이 20초 또는 25%를 지나면 숨은 `<audio id="ttsPreload" preload="auto" muted>` 로 다음 장 MP3를 미리 받아 둡니다(재생하지 않으며 서비스 워커 앱 캐시에 넣지 않습니다). (4) **가려진 화면 정리** — `document.visibilityState !== 'visible'` 일 때 따라 스크롤·본문 그리기를 미루고, 화면으로 돌아오면 `renderAll()`·`msessMeta()`·`msessPosition()` 으로 지금 위치를 맞춥니다. 장 전환 중의 `pause` 이벤트는 일시정지로 오해하지 않습니다(`STREAM.switching`). 서비스 워커 껍데기 캐시는 `my-bible-v9` 입니다.
 
 **v8 — 🎧 구약 39권 929장 AI 음성(GitHub Releases 스트리밍)**: 개역개정 **구약 39권 929장(23,145절)**을 같은 무료 AI 자연 음성(`edge-tts` · `ko-KR-InJoonNeural`, MP3 24kHz·48kbps·모노 · 1.19GB · 55시간 10분)으로 만들어 **GitHub Releases 자산 5묶음**(`ot-audio-v1-01-pentateuch` 187장 · `-02-history` 249장 · `-03-wisdom` 243장 · `-04-major-prophets` 183장 · `-05-minor-prophets` 67장, 합계 929개)으로 호스팅합니다. 앱은 `audio/ot-manifest.json`(224KB — 책별 릴리스 태그·파일명·길이·절 시작 시각 `vs[]`)을 읽어 **개역개정 + 구약 + 온라인**일 때 `<audio src="https://github.com/dlglehdwn-a11y/my-bible/releases/download/{tag}/{책}_{장3자리}.mp3">`로 스트리밍합니다(예: `Gen_001.mp3`). 자산 파일명은 ASCII 안전 이름(`Gen_001.mp3` ~ `Mal_004.mp3`), Release 다운로드 URL은 302 리다이렉트 뒤 `Range`(206)를 지원해 절 점프·진행 막대 이동이 그대로 동작합니다.
@@ -68,7 +70,7 @@
 - 이미 저장돼 있으면(재방문·오프라인) `autoInstall()` 은 즉시 끝나고 진행 표시도 나타나지 않으며, 네트워크 요청 없이 IndexedDB·Cache Storage 만으로 6종 역본·역본비교·원어사전이 모두 동작합니다.
 - 도중에 꺼졌다 다시 열면 이미 저장된 역본은 건너뛰고 남은 것만 이어서 받습니다.
 - 설정(`⚙`)의 **「📦 성경 6종 · 원어사전 저장」** 카드: 상태(`자동 저장 중… n%` / `저장 완료 · 6종 역본 · 원어사전 · 약 57 MB (저장일)` / `미저장`), 진행률 바, `[📦 지금 다시 저장]`, `[🗑 오프라인 저장 비우기]`.
-- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v9`와 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다. (`audio/` MP3·ot-manifest.json도 캐시하지 않습니다.)
+- 서비스 워커(`sw.js`)는 껍데기 캐시 `my-bible-v10`과 데이터 캐시 `my-bible-data-v2`를 나눠 두고, 판을 올릴 때(`activate`) 껍데기 캐시만 새로 받고 **`my-bible-data-v2` 와 IndexedDB 저장본은 보존**합니다. `data/versions/*.json` 은 IndexedDB 에만 저장되므로 서비스 워커 캐시에는 넣지 않습니다. (`audio/` MP3·ot-manifest.json도 캐시하지 않습니다.)
 
 ## 🎧 듣는 동안 화면 꺼짐 방지 (v5)
 
@@ -97,7 +99,7 @@ js/data.js   자료층 — IndexedDB(my-bible-offline-v1) · data/versions/ 배�
 js/bible.js  성경·원어 화면 (본문·원어 분해 시트·목차 검색·원어사전 검색·상세·역본비교·형광펜·노트·스와이프·🎧 듣기 TTS·첫 화면 시작 위치)
 js/bible-tools.js  ☰ 기능 모음 바텀시트 (히스토리·북마크·형광펜만·마이노트·이어읽기·성경읽기표·주기도문·사도신경)
 js/app.js    껍데기 (뒤로가기 히스토리·테마·최상단 이동·설정[첫 화면 시작 위치 포함]·자동 저장 진행 표시·시작)
-sw.js        서비스 워커(껍데기 캐시 my-bible-v9 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용 · audio/ 통과 · 외부 Releases 자산 통과)
+sw.js        서비스 워커(껍데기 캐시 my-bible-v10 · 데이터 캐시 my-bible-data-v2 · precacheData · VERSION을 올리면 새 판이 바로 적용 · audio/ 통과 · 외부 Releases 자산 통과)
 audio/       AI 음성 — manifest.json(신약 260장) · ot-manifest.json(구약 929장 — 책별 Releases 태그·파일·길이·절 시작 시각) · mp3/ 신약 260개(24kHz·48kbps 모노, 370MB) · README.md  (구약 929개 MP3 1.19GB는 GitHub Releases `ot-audio-v1-*` 5묶음)
 data/        meta.json · strongs.json(원어사전 14,290항목) · morph-ko.json(문법 해설) · strong-verses.json(스트롱→사용 구절 색인) · orig/(권별 원어 분해) · krv/(권별 개역한글) · versions/(성경 5종 JSON)
 manifest.json / icons/  설치 아이콘(성경책 위 십자가)
