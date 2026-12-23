@@ -1,4 +1,4 @@
-/* 나의성경 — 서비스 워커 (v7)
+/* 나의성경 — 서비스 워커 (v9)
  * - VERSION('my-bible-v7') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
  * - v7: AI 음성 스트리밍 audio/ 는 앱 캐시에 넣지 않는다(요청을 그대로 통과 — 브라우저가 Range 로 직접 받는다)
  * - DATA_CACHE('my-bible-data-v2') 캐시: 자동 저장 데이터 —
@@ -17,7 +17,7 @@
  *   오프라인 패키지 데이터 캐시(DATA_CACHE)는 판을 올려도 보존한다 — 껍데기만 새로 받는다.
  * - index.html: controllerchange가 오면 한 번 새로고침해 새 판을 바로 보여 준다.
  */
-const VERSION = 'my-bible-v8';
+const VERSION = 'my-bible-v9';
 // v1 (2026-12-20): 교회 사역 서재에서 성경·원어를 독립 PWA 「나의성경」으로 분리 구축
 // 2026-12-20: 절 다중 선택 · 원어사전 업그레이드(사용 구절·어원·내용복사) · 뒤로가기(모달·장 이동) 기록 추가
 // v2 (2026-12-20): 오프라인 패키지 — IndexedDB(my-bible-offline-v1) + DATA_CACHE(my-bible-data-v2) 일괄 프리캐시
@@ -29,6 +29,7 @@ const VERSION = 'my-bible-v8';
 // v7 (2026-12-22): 🎧 AI 음성 스트리밍 — 개역개정 신약 260장 MP3(audio/)를 <audio>로 재생(Media Session·백그라운드), 오프라인·구약·타 역본은 기기 음성 자동 전환. audio/ MP3는 앱 캐시에 넣지 않는다.
 // v7b (2026-12-22): 같은 판(v7) 안에서 고친 껍데기(js/bible.js — 개역개정 역본 해석 경쟁 조건 수정)가 확실히 새로 받아지도록 이 파일 내용을 바꿔 새 워커 설치를 일으킨다
 // v8 (2026-12-22): 🎧 구약 39권 929장 AI 음성 — GitHub Releases 자산(ot-audio-v1-*)을 <audio>로 스트리밍(audio/ot-manifest.json). 릴리스 자산은 다른 출처라 SW를 거치지 않고 그대로 통과, audio/ 도 앱 캐시에 넣지 않는다. 신약(audio/)은 그대로 유지.
+// v9 (2026-12-23): 🎧 백그라운드 듣기 안정화 — AI 음성 자동 다음 장이 <audio> 를 비우지 않고 같은 요소의 src 만 바꿔 곧바로 이어 재생(오디오 포커스·잠금 화면 알림 유지) · 순간 통신 오류는 기기 음성으로 내리기 전에 최대 2번 자동 재시도 · 다음 장 음원 미리 받기(ttsPreload, 앱 캐시 제외) · 가려진 화면에서는 따라 스크롤/본문 그리기를 미룬다.
 const DATA_CACHE = 'my-bible-data-v2';
 const BOOKS = [
   'Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch',
@@ -55,11 +56,11 @@ function dataUrls(kind) {
 const SHELL = [
   './',
   './index.html',
-  './config.js?v=8',
-  './js/data.js?v=8',
-  './js/bible.js?v=8',
-  './js/bible-tools.js?v=8',
-  './js/app.js?v=8',
+  './config.js?v=9',
+  './js/data.js?v=9',
+  './js/bible.js?v=9',
+  './js/bible-tools.js?v=9',
+  './js/app.js?v=9',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',

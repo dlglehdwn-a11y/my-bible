@@ -1,4 +1,4 @@
-/* 나의성경 — 📖 성경·원어 화면 (v8: 개역개정 구약·신약 66권 1,189장 AI 음성 스트리밍 — 신약 audio/ · 구약 GitHub Releases · 오프라인/타 역본은 기기 TTS 자동 전환)
+/* 나의성경 — 📖 성경·원어 화면 (v9: 백그라운드 AI 음성 듣기 안정화 — 끊김 없는 다음 장 전환 · 순간 오류 자동 재시도 · 다음 장 미리 받기 · 가려진 화면 스크롤/깨움 정리. 개역개정 구약·신약 66권 1,189장 AI 음성 스트리밍 — 신약 audio/ · 구약 GitHub Releases · 오프라인/타 역본은 기기 TTS 자동 전환)
  *  - 성경 본문 역본 6종: 개역개정(기본 최우선) · 표준새번역 · 현대어성경 · 현대인의성경 · 우리말성경 — 드라이브 비공개 / 개역한글 — 내장(공개 도메인)
  *  - 상단 역본 배지 → 역본 선택(6종 자유 전환). 기본 최우선은 개역개정.
  *  - 절 클릭: 선택 하이라이트 + 컴팩트 하단 액션 시트(형광펜 6색·지우개 / 북마크·복사·노트 / 역본비교·원어사전·취소)
@@ -1828,7 +1828,10 @@
     manifest: null, manifestP: null, manifestTried: 0, manifestErr: '',
     otManifest: null, otManifestP: null, otManifestTried: 0, otManifestErr: '',
     audio: null, entry: null, book: '', ch: 0,
-    pendingSeek: null, errKey: '', lastPosAt: 0
+    pendingSeek: null, errKey: '', lastPosAt: 0,
+    // v9: 백그라운드 듣기 안정화 — 끊김 없는 장 전환 · 순간 오류 자동 재시도 · 다음 장 미리 받기
+    switching: false, switchT: null, retries: 0, retryTimer: null, retrySeek: null, lastTime: 0,
+    preAudio: null, preUrl: ''
   };
 
   function streamKind(book) {
@@ -1925,6 +1928,37 @@
     var kind = streamKind(book);
     if (kind) streamPreloadKind(kind);
   }
+  // ── v9: 다음 장 음원 미리 받기 — 재생 요소와 별개의 숨은 <audio id="ttsPreload"> (절대 play() 하지 않는다 · SW 앱 캐시에 넣지 않는다) ──
+  function streamPreloadEl() {
+    if (STREAM.preAudio) return STREAM.preAudio;
+    try {
+      var a = document.createElement('audio');
+      a.id = 'ttsPreload';
+      a.preload = 'auto';
+      a.muted = true;
+      a.setAttribute('playsinline', '');
+      a.setAttribute('aria-hidden', 'true');
+      a.style.display = 'none';
+      (document.body || document.documentElement).appendChild(a);
+      STREAM.preAudio = a;
+    } catch (e) { STREAM.preAudio = null; }
+    return STREAM.preAudio;
+  }
+  function streamPreloadNext() {
+    try { if (navigator.onLine === false) return; } catch (e) {}
+    try { if (navigator.connection && navigator.connection.saveData) return; } catch (e) {}
+    var nx = neighborChapter(1); if (!nx) return;
+    var ne = streamEntrySync(nx.b, nx.c); if (!ne) return;
+    var url = streamEntryUrl(ne); if (!url || STREAM.preUrl === url) return;
+    var p = streamPreloadEl(); if (!p) return;
+    STREAM.preUrl = url;
+    try { p.src = url; p.load(); } catch (e) {}
+  }
+  function streamPreloadClear() {
+    STREAM.preUrl = '';
+    var p = STREAM.preAudio; if (!p) return;
+    try { p.removeAttribute('src'); p.load(); } catch (e) {}
+  }
 
   function streamAudioEl() {
     if (STREAM.audio) return STREAM.audio;
@@ -1940,10 +1974,18 @@
       a.addEventListener('timeupdate', streamOnTime);
       a.addEventListener('ended', streamOnEnded);
       a.addEventListener('error', streamOnError);
+      a.addEventListener('playing', function () {
+        // v9: 장 전환 완료 · 재시도 뒤 재생 시작 — 전환 표시를 풀고 재시도 횟수를 되돌린다
+        streamSwitching(false);
+        STREAM.retries = 0;
+        if (TTS.active && TTS.mode === 'ai') { TTS.state = 'playing'; ttsPaintBar(); listeningSync(); }
+      });
       a.addEventListener('play', function () {
         if (TTS.active && TTS.mode === 'ai' && TTS.state !== 'playing') { TTS.state = 'playing'; ttsPaintBar(); listeningSync(); }
       });
       a.addEventListener('pause', function () {
+        if (STREAM.switching || STREAM.retryTimer) return;       // v9: 장 전환·재시도로 소스를 바꾸는 동안의 pause 는 일시정지가 아니다
+        if (TTS.active && TTS.mode === 'ai' && a.error) return;  // v9: 미디어 오류로 요소가 멈춘 것도 일시정지가 아니다(재시도/전환에서 처리)
         if (TTS.active && TTS.mode === 'ai' && !a.ended && TTS.state === 'playing') { TTS.state = 'paused'; ttsPaintBar(); listeningSync(); }
       });
       STREAM.audio = a;
@@ -1990,10 +2032,13 @@
     TTS.state = 'playing';
     TTS.gen++; ttsClearTimer(); ttsCancelSpeech();             // 기기 음성이 남아 있으면 끊는다
     STREAM.entry = entry; STREAM.book = TTS.book; STREAM.ch = TTS.ch;
-    STREAM.errKey = '';
+    STREAM.retries = 0; STREAM.lastTime = 0; STREAM.retrySeek = null;
+    streamRetryClear();
+    streamPreloadClear();                                       // v9: 새 장을 시작하므로 예전 다음 장 미리 받기는 정리
     var url = streamEntryUrl(entry);
     var want = streamVerseTime(entry, verse || 1);
     if (a.getAttribute('data-src') !== url) {
+      streamSwitching(true);
       try { a.pause(); } catch (e) {}
       a.setAttribute('data-src', url);
       a.src = url;
@@ -2007,16 +2052,19 @@
     streamPlay(a);
   }
   function streamPlay(a) {
-    a = a || STREAM.audio; if (!a) return;
+    a = a || STREAM.audio; if (!a) return null;
     var p = null;
-    try { p = a.play(); } catch (e) { streamFallback('AI 음성을 재생할 수 없어 기기 음성으로 전환합니다'); return; }
-    if (p && p.catch) p.catch(function (e) {
+    try { p = a.play(); } catch (e) { streamRetry('play'); return null; }
+    if (p && p.then) p.then(function () {
+      streamSwitching(false);                                   // v9: 전환이 끝났다 — 이제의 pause 는 진짜 일시정지
+    }, function (e) {
       if (!TTS.active || TTS.mode !== 'ai') return;
       var n = e && e.name;
-      if (n === 'NotAllowedError') { TTS.state = 'paused'; ttsPaintBar(); toast('한 번 더 누르면 재생됩니다'); }
+      if (n === 'NotAllowedError') { streamSwitching(false); TTS.state = 'paused'; ttsPaintBar(); toast('한 번 더 누르면 재생됩니다'); }
       else if (n === 'AbortError') { /* 새 소스로 바뀐 것 — 무시 */ }
-      else { streamFallback('AI 음성을 재생하지 못해 기기 음성으로 전환합니다'); }
+      else { streamRetry('play'); }                             // v9: 순간 오류 — 바로 기기 음성으로 내리지 않고 같은 자리에서 최대 2번 다시 재생
     });
+    return p;
   }
   function streamOnMeta() {
     var a = STREAM.audio; if (!a) return;
@@ -2031,11 +2079,20 @@
     var a = STREAM.audio;
     if (!TTS.active || TTS.mode !== 'ai' || !a || !STREAM.entry) return;
     if (STREAM.book !== TTS.book || STREAM.ch !== TTS.ch) return;
-    STREAM.pendingSeek = null;
     var t = a.currentTime || 0;
+    // v9: 실제로 재생이 흐르고 있을 때만(오류·재시도·전환 중이 아닌 실제 재생 데이터 상태) 시간을 믿는다
+    var flowing = !a.paused && !a.error && a.readyState >= 2 && !STREAM.retryTimer;
+    if (flowing) {
+      STREAM.pendingSeek = null;
+      if (t > 0) { STREAM.lastTime = t; STREAM.retries = 0; streamSwitching(false); }
+    }
     var v = streamVerseAt(STREAM.entry, t);
     if (v !== TTS.verse) { TTS.verse = v; ttsPaintNow(); ttsPaintBar(); }
+    var dur = (isFinite(a.duration) && a.duration > 0) ? a.duration : (STREAM.entry.dur || 0);
     streamPaintProgress(t, a.duration || STREAM.entry.dur);
+    if (flowing && (t >= 20 || (dur > 0 && t / dur >= 0.25))) {  // v9: 장이 25%(또는 20초)를 지나면 다음 장 음원을 미리 받아 둔다
+      try { streamPreloadNext(); } catch (e) {}
+    }
     var now = Date.now();
     if (now - STREAM.lastPosAt > 800) { STREAM.lastPosAt = now; msessPosition(); }
   }
@@ -2058,9 +2115,45 @@
     var a = STREAM.audio; if (!a) return;
     if (!TTS.active || TTS.mode !== 'ai') return;
     var key = a.getAttribute('data-src'); if (!key) return;
-    if (STREAM.errKey === key) return;
-    STREAM.errKey = key;
-    streamFallback('AI 음성을 불러오지 못해 기기 음성으로 전환합니다');
+    streamRetry('error');                                       // v9: 바로 기기 음성으로 내리지 않고 최대 2번 다시 받아 본다
+  }
+  // ── v9: 순간 통신 끊김(터널·엘리베이터·LTE 음영) 대비 — 같은 자리에서 최대 2번(1.2초 → 2.5초) 다시 받아 재생 ──
+  function streamRetryClear() {
+    if (STREAM.retryTimer) { clearTimeout(STREAM.retryTimer); STREAM.retryTimer = null; }
+  }
+  function streamSwitching(on) {
+    STREAM.switching = !!on;
+    if (STREAM.switchT) { clearTimeout(STREAM.switchT); STREAM.switchT = null; }
+    if (on) STREAM.switchT = setTimeout(function () { STREAM.switchT = null; STREAM.switching = false; }, 1800);
+  }
+  function streamRetry(reason) {
+    if (!TTS.active || TTS.mode !== 'ai' || !STREAM.entry) return;
+    var a = STREAM.audio; if (!a) return;
+    if (STREAM.retryTimer) return;                             // 이미 예약된 재시도가 있다
+    if (STREAM.retries >= 2) {                                 // 두 번 다시 받아도 안 되면 그때 기기 음성으로 전환
+      streamFallback(reason === 'play' ? 'AI 음성을 재생하지 못해 기기 음성으로 전환합니다' : 'AI 음성을 불러오지 못해 기기 음성으로 전환합니다');
+      return;
+    }
+    var delay = STREAM.retries === 0 ? 1200 : 2500;
+    STREAM.retries += 1;
+    STREAM.retrySeek = STREAM.lastTime > 0.5 ? STREAM.lastTime : null;
+    TTS.state = 'playing';
+    ttsPaintBar();
+    STREAM.retryTimer = setTimeout(function () {
+      STREAM.retryTimer = null;
+      if (!TTS.active || TTS.mode !== 'ai' || !STREAM.entry) return;
+      var el = STREAM.audio; if (!el) return;
+      var url = streamEntryUrl(STREAM.entry); if (!url) return;
+      streamSwitching(true);
+      try { el.pause(); } catch (e) {}
+      el.setAttribute('data-src', url);
+      el.src = url;
+      try { el.load(); } catch (e) {}                           // 같은 주소라도 다시 받도록 load() 를 명시한다
+      STREAM.pendingSeek = STREAM.retrySeek;
+      if (STREAM.retrySeek != null) { try { el.currentTime = STREAM.retrySeek; } catch (e) {} }
+      streamApplyRate(el);
+      streamPlay(el);
+    }, delay);
   }
   function streamSeek(t) {
     var a = STREAM.audio; if (!a) return;
@@ -2095,11 +2188,43 @@
     TTS.verse = nv; ttsPaintBar(); ttsPaintNow();
   }
   function streamStopAudio() {
+    streamRetryClear();                                         // v9: 예약된 재시도·전환 표시·미리 받기를 함께 정리
+    streamSwitching(false);
+    streamPreloadClear();
     var a = STREAM.audio; if (!a) return;
     try { a.pause(); } catch (e) {}
     try { a.removeAttribute('data-src'); a.removeAttribute('src'); a.load(); } catch (e) {}
     STREAM.entry = null; STREAM.book = ''; STREAM.ch = 0; STREAM.pendingSeek = null;
+    STREAM.retries = 0; STREAM.lastTime = 0; STREAM.retrySeek = null;
     streamPaintProgress(0, 0);
+  }
+  // ── v9: 끊김 없는 장 전환 — 같은 <audio id="ttsAudio"> 요소의 소스만 바꿔 곧바로 play() ──
+  //  · src 를 지우거나(removeAttribute) load() 로 비우지 않는다 — Android 백그라운드에서도 오디오 포커스·잠금 화면 알림이 유지된다
+  //  · loadBook·본문 그리기와 상관없이, 부른 자리(ended·Media Session 핸들러) 안에서 바로 재생을 시작한다
+  function streamSwitch(entry, verse) {
+    if (!entry || (!entry.file && !entry.url)) return false;
+    var a = streamAudioEl(); if (!a) return false;
+    streamRetryClear();
+    streamPreloadClear();
+    TTS.gen++; ttsClearTimer(); ttsCancelSpeech();
+    TTS.mode = 'ai'; TTS.state = 'playing';
+    STREAM.entry = entry; STREAM.book = TTS.book; STREAM.ch = TTS.ch;
+    STREAM.retries = 0; STREAM.lastTime = 0; STREAM.retrySeek = null;
+    var url = streamEntryUrl(entry);
+    var want = streamVerseTime(entry, verse || 1);
+    streamSwitching(true);
+    try { a.pause(); } catch (e) {}
+    a.setAttribute('data-src', url);
+    a.src = url;                                               // 같은 요소의 소스만 교체(load 는 자동)
+    STREAM.pendingSeek = want;
+    try { a.currentTime = want; } catch (e) {}
+    streamApplyRate(a);
+    TTS.verse = Math.max(1, +verse || 1);
+    msessMeta(); msessState(true);                             // 잠금 화면 제목·앨범·재생 상태를 새 장으로
+    msessPosition();
+    ttsPaintBar(); ttsPaintNow();
+    streamPlay(a);                                             // 이 자리에서 곧바로 재생
+    return true;
   }
   // 스트리밍이 안 되면 지금 읽던 절부터 기기 내장 TTS로 이어 읽는다
   function streamFallback(msg) {
@@ -2139,7 +2264,8 @@
     rate: (function () { var r = +PLSget('tts.rate', 1.0); if (!(r >= TTS_MIN && r <= TTS_MAX)) r = 1.0; return Math.round(r * 10) / 10; })(),
     auto: PLSget('tts.auto', true) !== false,
     gen: 0, timer: null, timerEnd: 0, utt: null,
-    spanKey: '', spanStart: 0, noVoiceToastShown: false, _nav: false, voiceWait: null, voiceChecked: false
+    spanKey: '', spanStart: 0, noVoiceToastShown: false, _nav: false, voiceWait: null, voiceChecked: false,
+    _pendingRender: false
   };
 
   function ttsSupported() {
@@ -2225,6 +2351,7 @@
       if (cur) el.setAttribute('aria-current', 'true'); else el.removeAttribute('aria-current');
     });
     if (!on) return;
+    if (document.visibilityState !== 'visible') return;         // v9: 가려진 화면에서는 따라 스크롤하지 않는다
     var el = $('#bibVerses .vrow.tts-now'); if (!el) return;
     var r = el.getBoundingClientRect();
     var bar = $('#ttsBar'); var bh = (bar && !bar.hidden) ? bar.getBoundingClientRect().height : 0;
@@ -2299,22 +2426,41 @@
     if (!bookOf(book)) return;
     var cc = chapterCount(book);
     ch = Math.max(1, Math.min(cc || 1, ch || 1));
+    verse = Math.max(1, +verse || 1);
     TTS._nav = true;
-    try { wakeRelease(); } catch (e) {}                         // v5: 장을 옮기는 동안은 화면 깨움을 놓고, 새 장에서 다시 잡는다
-    try { streamStopAudio(); } catch (e) {}                    // v7: 재생 중이던 AI 음성을 멈추고 새 장에서 다시 시작
+    // v9: AI 음성 듣기 중이고 새 장 음원을 지금 바로 알 수 있으면 —
+    //     <audio> 를 비우지 않고 같은 요소의 src 만 바꿔 이 자리에서 곧바로 play() 한다.
+    //     (백그라운드에서도 오디오 포커스·잠금 화면 알림이 끊기지 않아 다음 장이 이어 읽힌다)
+    var ne = (TTS.active && TTS.mode === 'ai') ? streamEntrySync(book, ch) : null;
+    if (!ne) {
+      try { wakeRelease(); } catch (e) {}                      // v5: 장을 옮기는 동안은 화면 깨움을 놓고, 새 장에서 다시 잡는다
+      try { streamStopAudio(); } catch (e) {}                  // v7: 재생 중이던 AI 음성을 멈추고 새 장에서 다시 시작
+    }
     if (ACT.open) hideAct();
     B.book = book; B.ch = ch;
     PLSset('bib.book', book); PLSset('bib.ch', ch);
     if (B.q.trim()) { var qi = $('#bibQ'); if (qi) qi.value = ''; B.q = ''; var qx = $('#bibQX'); if (qx) qx.hidden = true; }
     recordHist(book, ch);
+    var switched = false;
+    if (ne) {
+      TTS.book = book; TTS.ch = ch; TTS.verse = verse;
+      switched = streamSwitch(ne, verse);                      // v9: 소리가 먼저 — 화면은 뒤따라
+    }
     renderBar();
-    $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
+    if (document.visibilityState === 'visible') {
+      $('#bibVerses').innerHTML = '<div class="skel" style="height:46px"></div><div class="skel" style="height:46px"></div>';
+    }
     loadBook(book).then(function () {
       TTS._nav = false;
+      if (switched) {                                          // v9: 소리는 이미 다음 장 — 화면은 보일 때만 그린다
+        if (document.visibilityState === 'visible') { renderAll(); window.scrollTo(0, 0); ttsPaintNow(); }
+        else TTS._pendingRender = true;
+        return;
+      }
       renderAll();
-      window.scrollTo(0, 0);
-      if (TTS.active) ttsStart(verse || 1);                    // v7: 다음 장도 엔진(스트리밍/기기 음성)을 골라 이어 읽는다
-    }).catch(function () { TTS._nav = false; if (TTS.active) ttsStop(true); });
+      if (document.visibilityState === 'visible') window.scrollTo(0, 0);
+      if (TTS.active) ttsStart(verse);                         // v7: 다음 장도 엔진(스트리밍/기기 음성)을 골라 이어 읽는다
+    }).catch(function () { TTS._nav = false; if (!switched && TTS.active) ttsStop(true); });
   }
   function ttsStart(verse) {
     if (!chapterArr(B.book, B.ch)) {
@@ -2340,6 +2486,7 @@
   function ttsPause() {
     if (!TTS.active || TTS.state !== 'playing') return;
     if (TTS.mode === 'ai') {
+      streamRetryClear(); streamSwitching(false);              // v9: 예약된 재시도·전환 표시 정리
       try { if (STREAM.audio) STREAM.audio.pause(); } catch (e) {}
       TTS.state = 'paused'; ttsPaintBar();
       listeningSync();                                          // v7: AI 음성 일시정지 — 화면 깨움 해제
@@ -2467,10 +2614,29 @@
     };
     try { window.addEventListener('pagehide', ttsCleanup); window.addEventListener('beforeunload', ttsCleanup); } catch (e) {}
     try { document.addEventListener('visibilitychange', wakeOnVisible); } catch (e) {}   // v5: 화면으로 돌아오면 다시 깨워 둔다
-    try { window.addEventListener('online', function () { streamPreload(); }); } catch (e) {}
-    try { document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') streamPreload(); }); } catch (e) {}
+    try { window.addEventListener('online', function () { streamPreload(); streamOnlineResume(); }); } catch (e) {}
+    try { document.addEventListener('visibilitychange', onVisibleRefresh); } catch (e) {} // v9: 복귀 시 밀린 본문 그리기·잠금 화면 표시 갱신
     try { setTimeout(function () { streamPreload(); }, 700); } catch (e) {}        // v7/v8: 신약·구약 매니페스트를 미리 받아 둔다
     ttsPaintBar();
+  }
+  // v9: 화면으로 돌아오면 — 가려진 동안 미뤄 둔 본문 그리기 · 잠금 화면 표시 · 다음 장 미리 받기를 맞춘다
+  function onVisibleRefresh() {
+    if (document.visibilityState !== 'visible') return;
+    streamPreload();
+    if (TTS._pendingRender && TTS.active) {
+      TTS._pendingRender = false;
+      try { renderAll(); ttsPaintNow(); window.scrollTo(0, 0); } catch (e) {}
+    }
+    if (TTS.active && TTS.mode === 'ai') { try { msessMeta(); msessPosition(); } catch (e) {} }
+    if (TTS.active && TTS.state === 'playing') { try { streamPreloadNext(); } catch (e) {} }
+  }
+  // v9: 통신이 돌아오면 — 재시도 대기 중이 아니면서 멈춰 있는 AI 음성을 다시 재생해 본다
+  function streamOnlineResume() {
+    if (!TTS.active || TTS.mode !== 'ai' || TTS.state !== 'playing') return;
+    var a = STREAM.audio;
+    if (!a || !a.paused || a.ended || STREAM.retryTimer || STREAM.switching) return;
+    if (!a.getAttribute('data-src') || !STREAM.entry) return;
+    streamPlay(a);
   }
 
   // ══════════ 이벤트 연결 ══════════
@@ -2741,7 +2907,9 @@
             src: a ? (a.getAttribute('data-src') || '') : '', readyState: a ? a.readyState : 0,
             duration: a && isFinite(a.duration) ? a.duration : 0, currentTime: a ? a.currentTime : 0,
             paused: a ? a.paused : true, playbackRate: a ? a.playbackRate : 0, ended: a ? a.ended : false,
-            err: a && a.error ? a.error.code : 0, entryDur: STREAM.entry ? STREAM.entry.dur : 0 } };
+            err: a && a.error ? a.error.code : 0, entryDur: STREAM.entry ? STREAM.entry.dur : 0,
+            retries: STREAM.retries, retryPending: !!STREAM.retryTimer, switching: !!STREAM.switching,
+            lastTime: STREAM.lastTime, preUrl: STREAM.preUrl || '' } };
       }
     },
     Start: {
