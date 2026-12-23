@@ -1,5 +1,5 @@
-/* 나의성경 — 서비스 워커 (v10)
- * - VERSION('my-bible-v10') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
+/* 나의성경 — 서비스 워커 (v11)
+ * - VERSION('my-bible-v11') 캐시: 앱 껍데기(HTML·CSS·JS·아이콘)와 기본 데이터(meta.json)
  * - v7: AI 음성 스트리밍 audio/ 는 앱 캐시에 넣지 않는다(요청을 그대로 통과 — 브라우저가 Range 로 직접 받는다)
  * - DATA_CACHE('my-bible-data-v2') 캐시: 자동 저장 데이터 —
  *     개역한글 66권(data/krv/*.json) · 원어분해 66권(data/orig/*.json) ·
@@ -17,7 +17,7 @@
  *   오프라인 패키지 데이터 캐시(DATA_CACHE)는 판을 올려도 보존한다 — 껍데기만 새로 받는다.
  * - index.html: controllerchange가 오면 한 번 새로고침해 새 판을 바로 보여 준다.
  */
-const VERSION = 'my-bible-v10';
+const VERSION = 'my-bible-v11';
 // v1 (2026-12-20): 교회 사역 서재에서 성경·원어를 독립 PWA 「나의성경」으로 분리 구축
 // 2026-12-20: 절 다중 선택 · 원어사전 업그레이드(사용 구절·어원·내용복사) · 뒤로가기(모달·장 이동) 기록 추가
 // v2 (2026-12-20): 오프라인 패키지 — IndexedDB(my-bible-offline-v1) + DATA_CACHE(my-bible-data-v2) 일괄 프리캐시
@@ -31,6 +31,7 @@ const VERSION = 'my-bible-v10';
 // v8 (2026-12-22): 🎧 구약 39권 929장 AI 음성 — GitHub Releases 자산(ot-audio-v1-*)을 <audio>로 스트리밍(audio/ot-manifest.json). 릴리스 자산은 다른 출처라 SW를 거치지 않고 그대로 통과, audio/ 도 앱 캐시에 넣지 않는다. 신약(audio/)은 그대로 유지.
 // v9 (2026-12-23): 🎧 백그라운드 듣기 안정화 — AI 음성 자동 다음 장이 <audio> 를 비우지 않고 같은 요소의 src 만 바꿔 곧바로 이어 재생(오디오 포커스·잠금 화면 알림 유지) · 순간 통신 오류는 기기 음성으로 내리기 전에 최대 2번 자동 재시도 · 다음 장 음원 미리 받기(ttsPreload, 앱 캐시 제외) · 가려진 화면에서는 따라 스크롤/본문 그리기를 미룬다.
 // v10 (2026-12-23): 🎧 백그라운드 '시간은 가는데 소리만 묵음' 수정 — pagehide(persisted) 가드(BFCache·백그라운드 전환에서 오디오를 스스로 지우지 않음) · stalled/waiting 안전 복구(3.5초 제자리일 때만 1회) · 4초 재생 감시(muted·volume 보정, 재생 중인데 멈춰 있으면 다시 play) · 1배속에서 preservesPitch 끄기 · 복귀·온라인 시 audio 상태와 Media Session 동기화 · 진단 필드 추가.
+// v11 (2026-12-23): 📱 안드로이드 앱(Media3 ExoPlayer) 브리지 — js/native-bridge.js 추가. 앱(WebView) 안에서만 window.MyBibleNative 를 감지해 AI 음성 재생을 네이티브 플레이어로 넘긴다. 일반 웹 브라우저 동작은 그대로.
 const DATA_CACHE = 'my-bible-data-v2';
 const BOOKS = [
   'Gen', 'Exo', 'Lev', 'Num', 'Deu', 'Jos', 'Jdg', 'Rut', '1Sa', '2Sa', '1Ki', '2Ki', '1Ch', '2Ch',
@@ -57,11 +58,12 @@ function dataUrls(kind) {
 const SHELL = [
   './',
   './index.html',
-  './config.js?v=10',
-  './js/data.js?v=10',
-  './js/bible.js?v=10',
-  './js/bible-tools.js?v=10',
-  './js/app.js?v=10',
+  './config.js?v=11',
+  './js/data.js?v=11',
+  './js/native-bridge.js?v=11',
+  './js/bible.js?v=11',
+  './js/bible-tools.js?v=11',
+  './js/app.js?v=11',
   './manifest.json',
   './icons/icon-192.png',
   './icons/icon-512.png',
