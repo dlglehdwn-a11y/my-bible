@@ -11,8 +11,8 @@ android {
         applicationId = "kr.seodongju.mybible"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.0.1"
     }
 
     buildTypes {
@@ -35,6 +35,7 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core:1.9.0")
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-session:1.5.1")
     implementation("androidx.media3:media3-common:1.5.1")

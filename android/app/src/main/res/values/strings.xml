@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">나의성경</string>
+    <string name="playback_channel_name">성경 낭독 재생</string>
+    <string name="playback_channel_desc">성경 AI 음성 낭독 재생과 잠금화면·블루투스 컨트롤</string>
 </resources>

@@ -3,6 +3,9 @@ package kr.seodongju.mybible
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -12,7 +15,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
@@ -23,10 +28,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import org.json.JSONObject
 
 /**
@@ -49,6 +58,11 @@ class MainActivity : Activity() {
     private var lastState = "idle"
     private var lastPosAt = 0L
     private var tickerOn = false
+
+    /** Media3 MediaSession 정식 연결 — 이 컨트롤러가 연결되어야 서비스가 세션을 등록하고
+     *  미디어 알림·포그라운드 승격(MediaNotificationManager)이 동작한다. */
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var mediaController: MediaController? = null
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -131,6 +145,7 @@ class MainActivity : Activity() {
             wv.loadUrl(START_URL)
         }
 
+        connectMediaSession()
         askNotificationPermission()
 
         tickerOn = true
@@ -158,12 +173,46 @@ class MainActivity : Activity() {
             // 뒤로가기로 앱을 닫으면 재생도 멈춘다(홈 버튼으로 내려가면 백그라운드 재생 계속)
             stopPlayback()
         }
+        // MediaController 연결 해제(재생 중 서비스는 startForegroundService 로 띄운 것이라 계속 유지된다)
+        try {
+            val f = controllerFuture
+            if (f != null) {
+                MediaController.releaseFuture(f)
+            } else {
+                mediaController?.release()
+            }
+        } catch (_: Throwable) {
+        }
+        controllerFuture = null
+        mediaController = null
         try {
             webView?.destroy()
         } catch (_: Throwable) {
         }
         webView = null
         super.onDestroy()
+    }
+
+    // ── Media3 MediaSession 정식 연결 ────────────────────────────────────────────
+
+    private fun connectMediaSession() {
+        if (controllerFuture != null) return
+        try {
+            val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+            val future = MediaController.Builder(this, token).buildAsync()
+            controllerFuture = future
+            future.addListener(
+                {
+                    try {
+                        mediaController = future.get()
+                    } catch (_: Throwable) {
+                        controllerFuture = null
+                    }
+                },
+                ContextCompat.getMainExecutor(this)
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     private fun askNotificationPermission() {
@@ -274,27 +323,72 @@ class MainActivity : Activity() {
 
     // ── 웹(WebView) → 네이티브 재생 명령 ────────────────────────────────────────
 
+    /**
+     * 반드시 ContextCompat.startForegroundService 로 시작한다.
+     * 일반 startService 로 띄우면 앱이 백그라운드로 내려가는 순간 Android 8+ 의 백그라운드 실행 제한에 걸려
+     * 서비스가 내려가고 앱·재생이 함께 종료된다(v1.0.0 에서 겪은 증상).
+     */
+    private fun ensureServiceStarted() {
+        try {
+            ContextCompat.startForegroundService(this, Intent(this, PlaybackService::class.java))
+        } catch (_: Throwable) {
+            // Android 12+ 백그라운드 시작 제한 등 — 이미 서비스가 떠 있으면 아래 폴링으로 이어진다.
+            try {
+                startService(Intent(this, PlaybackService::class.java))
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
     private fun withService(retries: Int = 40, cb: (PlaybackService) -> Unit) {
         val svc = PlaybackService.instance
         if (svc != null && svc.player != null) {
             cb(svc)
             return
         }
-        if (retries == 40) {
-            try {
-                startService(Intent(this, PlaybackService::class.java))
-            } catch (_: Throwable) {
-                try {
-                    startForegroundService(Intent(this, PlaybackService::class.java))
-                } catch (_: Throwable) {
-                }
-            }
-        }
+        if (retries == 40) ensureServiceStarted()
         if (retries <= 0) {
             toast("재생 서비스를 시작하지 못했습니다")
             return
         }
         main.postDelayed({ withService(retries - 1, cb) }, 50)
+    }
+
+    /** 첫 재생 때 딱 한 번만 — 화면이 꺼져도 낭독이 유지되도록 배터리 최적화 예외를 안내한다. */
+    private fun maybeAskBatteryOptimization() {
+        try {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            if (pm != null && pm.isIgnoringBatteryOptimizations(packageName)) return
+            val prefs = getSharedPreferences("mybible_prefs", MODE_PRIVATE)
+            if (prefs.getBoolean("battery_opt_asked", false)) return
+            prefs.edit().putBoolean("battery_opt_asked", true).apply()
+            AlertDialog.Builder(this)
+                .setTitle("백그라운드 낭독 유지")
+                .setMessage(
+                    "화면을 꺼도 성경 낭독이 끊기지 않게 하려면 배터리 최적화 예외가 필요합니다.\n\n" +
+                        "다음 화면에서 '나의성경'을 '제한 없음' 또는 '배터리 사용량 최적화 제외'로 바꿔 주세요."
+                )
+                .setPositiveButton("설정 열기") { _, _ -> openBatteryOptimizationSettings() }
+                .setNegativeButton("나중에", null)
+                .show()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun openBatteryOptimizationSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     private fun startPlayback(
@@ -306,6 +400,8 @@ class MainActivity : Activity() {
         startSec: Double
     ) {
         if (url.isEmpty()) return
+        ensureServiceStarted()
+        maybeAskBatteryOptimization()
         withService { svc ->
             val p = svc.player ?: return@withService
             try {

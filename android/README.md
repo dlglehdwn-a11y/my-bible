@@ -51,8 +51,21 @@ android/
 
 - 자동: `android/**` 또는 워크플로우 파일이 바뀌어 `main` 에 푸시될 때
 - 수동: Actions 탭 → "나의성경 Android APK" → Run workflow
-- 결과: Artifact `my-bible-android-apk` + GitHub Release `android-v1.0.0` 첨부
-  → 다운로드: https://github.com/dlglehdwn-a11y/my-bible/releases/download/android-v1.0.0/my-bible-android-1.0.0-debug.apk
+- 결과: Artifact `my-bible-android-apk` + GitHub Release 첨부
+  → v1.0.1 다운로드: https://github.com/dlglehdwn-a11y/my-bible/releases/download/android-v1.0.1/my-bible-android-1.0.1-debug.apk
+  → v1.0.0(이전): https://github.com/dlglehdwn-a11y/my-bible/releases/download/android-v1.0.0/my-bible-android-1.0.0-debug.apk
+
+## v1.0.1 — 백그라운드 재생 중 앱 종료 수정 (versionCode 2)
+
+- `PlaybackService`: 알림 채널 `mybible_playback`("성경 낭독 재생", IMPORTANCE_LOW·무음/무진동) 직접 생성,
+  `DefaultMediaNotificationProvider` 를 그 채널에 연결, `onStartCommand()` 에서 즉시
+  `startForeground(1001, …, FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)` 로 승격(5초 제한 대응),
+  `onDestroy()` 에서 `stopForeground(STOP_FOREGROUND_REMOVE)`.
+- `MainActivity`: `startService()` 제거 → `ContextCompat.startForegroundService()`,
+  `MediaController.Builder(... SessionToken ...).buildAsync()` 로 Media3 MediaSession 정식 연결
+  (세션이 등록되어야 미디어 알림·잠금화면 컨트롤·포그라운드 승격이 동작), 첫 재생 때 딱 1회
+  배터리 최적화 예외 안내(설정 열기)·`REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`.
+- versionCode 2 / versionName 1.0.1 · v1.0.0 과 같은 debug 서명(덮어설치 가능).
 
 ## 남은 2단계
 
