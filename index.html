@@ -141,6 +141,18 @@
   .set-btn{width:100%;margin:6px 0 0;padding:10px;border-radius:10px;background:var(--card2);border:1px solid var(--line);
     font-size:13px;font-weight:600;color:var(--ink)}
   .set-hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+  /* ══════ 📤 다른 사람에게 보내기 (공유) ══════ */
+  .share-card .share-preview{display:block;width:100%;margin:0 0 8px;padding:10px 11px;border-radius:10px;
+    background:var(--card2);border:1px solid var(--line);color:var(--ink);
+    font-size:12.5px;line-height:1.55;white-space:pre-wrap;word-break:break-all;overflow:hidden;resize:none}
+  .share-card .share-preview:focus{outline:2px solid color-mix(in srgb,var(--seal) 45%,transparent);outline-offset:1px}
+  .share-card .set-btn{transition:background .15s,border-color .15s,color .15s}
+  .share-card .share-main{background:var(--seal);border-color:var(--seal);color:#fff6ea;font-weight:700}
+  .share-card .share-main:active{filter:brightness(.93)}
+  .share-card .set-btn.ok,
+  .share-card .share-main.ok{background:color-mix(in srgb,var(--gold) 24%,var(--card2));border-color:var(--gold);color:var(--ink)}
+  .share-row{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+  .share-row .set-btn{margin:0;padding:10px 6px;font-size:12.5px;white-space:nowrap;min-width:0}
 
   /* ══════ 성경·원어 탭 (v21) ══════ */
   :root{ --vp:#5d3f61; --vp2:#4a314f; --vp-ink:#f8f1f8; --vpt:#5d3f61; }
@@ -641,7 +653,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hahmlet:wght@600;800&family=Noto+Serif+KR:wght@400;600&family=Noto+Serif:ital,wght@0,400;0,600;1,400&family=Noto+Serif+Hebrew:wght@400;600&display=swap">
 <div class="wrap">
   <header class="plaque">
-    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=11" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
+    <div class="seal" style="padding:0;overflow:hidden"><img src="./icons/icon-192.png?v=12" alt="나의성경" style="width:100%;height:100%;object-fit:cover;display:block"></div>
     <div style="min-width:0;flex:1">
       <h1>나의성경</h1>
       <p class="sub" id="hdSub">성경 6종 역본 · 원어사전</p>
@@ -896,6 +908,18 @@
       <button type="button" id="setClose">닫기</button>
     </div>
     <div class="set-body">
+      <p class="lbl">📤 다른 사람에게 보내기 (공유)</p>
+      <div class="share-card" id="shareCard">
+        <textarea class="share-preview" id="sharePreview" readonly aria-label="보낼 안내 문구 미리보기" spellcheck="false"></textarea>
+        <button class="set-btn share-main" id="shareCopyAll" type="button">📋 안내 문구 통째로 복사</button>
+        <button class="set-btn" id="shareSend" type="button">📤 공유하기</button>
+        <div class="share-row">
+          <button class="set-btn" id="shareCopyWeb" type="button">🔗 웹 주소 복사</button>
+          <button class="set-btn" id="shareCopyApk" type="button">📱 APK 링크 복사</button>
+        </div>
+        <p class="set-note">위 미리보기 그대로 카톡·문자에 붙여넣을 수 있습니다. 공유 시트를 지원하지 않는 기기·브라우저에서는 [📤 공유하기]를 누르면 안내 문구가 복사됩니다.</p>
+      </div>
+      <hr class="set-hr">
       <p class="lbl">📦 성경 6종 · 원어사전 저장</p>
       <div class="off-card" id="offCard">
         <p class="off-stat" id="offStat">미저장</p>
@@ -953,12 +977,12 @@
 <div class="toast" id="toast"></div>
 
 
-<script src="./config.js?v=11"></script>
-<script src="./js/data.js?v=11"></script>
-<script src="./js/native-bridge.js?v=11"></script>
-<script src="./js/bible.js?v=11"></script>
-<script src="./js/bible-tools.js?v=11"></script>
-<script src="./js/app.js?v=11"></script>
+<script src="./config.js?v=12"></script>
+<script src="./js/data.js?v=12"></script>
+<script src="./js/native-bridge.js?v=12"></script>
+<script src="./js/bible.js?v=12"></script>
+<script src="./js/bible-tools.js?v=12"></script>
+<script src="./js/app.js?v=12"></script>
 <script>
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function () {

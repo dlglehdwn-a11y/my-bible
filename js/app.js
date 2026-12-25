@@ -159,6 +159,8 @@
     $('#setBack').hidden = false;
     refreshOffCard();
     refreshStartCard();
+    sizeSharePreview();
+    setTimeout(sizeSharePreview, 60);
     $('#appVer').textContent = '나의성경 · GitHub Pages 판 · ' + (window.__APP_BUILD || '');
   }
   function closeSettings(){ $('#setBack').hidden = true; }
@@ -171,6 +173,104 @@
       if(r){ r.update(); toast('새 판을 확인했습니다'); } else toast('등록된 앱이 없습니다');
     });
   };
+
+  // ══════════ 📤 다른 사람에게 보내기 (공유) ══════════
+  // 설정(⚙) 맨 위 카드 — 안내 문구 한 번에 복사 · 공유 시트 · 웹 주소 / APK 링크 개별 복사.
+  var SHARE_WEB = 'https://dlglehdwn-a11y.github.io/my-bible/';
+  var SHARE_APK = 'https://github.com/dlglehdwn-a11y/my-bible/releases/download/android-v1.0.1/my-bible-android-1.0.1-debug.apk';
+  var SHARE_TEXT = [
+    '📖 나의성경 (무료 · 로그인 없음)',
+    '6종 역본 · 원어사전 · 신/구약 1,189장 듣기',
+    '',
+    '▶ 아이폰 / 웹에서 바로 열기',
+    SHARE_WEB,
+    "(사파리에서 열고 공유 → '홈 화면에 추가')",
+    '',
+    '▶ 안드로이드 앱 설치파일 (APK)',
+    SHARE_APK
+  ].join('\n');
+
+  // 구형 WebView·안드로이드에서도 동작하는 복사 — 클립보드 API → 숨은 textarea + execCommand
+  function copyByExecCommand(text){
+    var ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed'; ta.style.top = '0'; ta.style.left = '-9999px'; ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    var ok = false;
+    try {
+      ta.focus();
+      ta.select();
+      try { ta.setSelectionRange(0, ta.value.length); } catch(e){}
+      ok = document.execCommand('copy');
+    } catch(e){ ok = false; }
+    try { document.body.removeChild(ta); } catch(e){}
+    return ok;
+  }
+  function copyText(text){
+    return new Promise(function(resolve){
+      var fallback = function(){ resolve(copyByExecCommand(text)); };
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function(){ resolve(true); }, fallback);
+          return;
+        }
+      } catch(e){}
+      fallback();
+    });
+  }
+  function flashShareBtn(btn, label){
+    if (!btn) return;
+    if (!btn.dataset.label) btn.dataset.label = btn.textContent;
+    btn.classList.add('ok');
+    btn.textContent = label || '✓ 복사됨!';
+    clearTimeout(btn.__flashT);
+    btn.__flashT = setTimeout(function(){ btn.classList.remove('ok'); btn.textContent = btn.dataset.label; }, 1600);
+  }
+  function copyShare(text, btn, okMsg){
+    return copyText(text).then(function(ok){
+      if (ok){
+        flashShareBtn(btn, '✓ 복사됨!');
+        toast(okMsg || '✓ 복사됨!');
+      } else {
+        flashShareBtn(btn, '✗ 복사 실패');
+        toast('복사하지 못했어요 — 미리보기를 길게 눌러 직접 복사해 주세요');
+      }
+      return ok;
+    });
+  }
+  function sizeSharePreview(){
+    var ta = $('#sharePreview');
+    if (!ta || $('#setBack').hidden) return;
+    ta.style.height = 'auto';
+    ta.style.height = Math.max(120, ta.scrollHeight + 4) + 'px';
+  }
+  (function initShareCard(){
+    var prev = $('#sharePreview');
+    if (!prev) return;
+    prev.value = SHARE_TEXT;
+    if ($('#shareCopyAll')) $('#shareCopyAll').onclick = function(){ copyShare(SHARE_TEXT, this, '✓ 안내 문구를 복사했습니다 — 카톡·문자에 붙여넣으세요'); };
+    if ($('#shareCopyWeb')) $('#shareCopyWeb').onclick = function(){ copyShare(SHARE_WEB, this, '✓ 웹 주소를 복사했습니다'); };
+    if ($('#shareCopyApk')) $('#shareCopyApk').onclick = function(){ copyShare(SHARE_APK, this, '✓ APK 링크를 복사했습니다'); };
+    if ($('#shareSend')) $('#shareSend').onclick = function(){
+      var btn = this;
+      if (navigator.share) {
+        try {
+          navigator.share({ title: '나의성경', text: SHARE_TEXT }).then(function(){
+            toast('공유 창을 열었습니다');
+          }).catch(function(err){
+            if (err && err.name === 'AbortError') return;   // 사용자가 공유 창을 닫음
+            copyShare(SHARE_TEXT, btn, '공유를 열지 못해 안내 문구를 복사했습니다');
+          });
+        } catch(e){
+          copyShare(SHARE_TEXT, btn, '공유를 열지 못해 안내 문구를 복사했습니다');
+        }
+      } else {
+        copyShare(SHARE_TEXT, btn, '이 기기는 공유 시트가 없어 복사했습니다 — 붙여넣어 보내세요');
+      }
+    };
+    window.addEventListener('resize', sizeSharePreview);
+  })();
 
   // ══════════ 자동 저장(성경 6종 + 원어사전) ══════════
   var OFFLINE = window.SEOJAE && window.SEOJAE.Offline;
@@ -356,7 +456,7 @@
     if(e && e.message) console.warn(e.message);
   });
 
-  window.__APP_BUILD = '2026-12-23.10';
+  window.__APP_BUILD = '2026-12-25.12';
 
   // 설치된 PWA를 열자마자 백그라운드에서 새 판을 확인해 자동 갱신한다
   (function checkForAppUpdate(){
